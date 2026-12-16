@@ -2452,7 +2452,7 @@ const SettingsView = ({
     if (window.confirm(`Repost "${gig.title}" to the Open board?`)) {
       const newGig = {
         ...gig,
-        houseTitle: null, source: "repost", checked: [], finishedDay: null, finishedAt: null,
+        houseTitle: null, recurringId: null, source: "repost", checked: [], finishedDay: null, finishedAt: null,
         id: `gig-${Date.now()}`, // New ID for the new instance
         claimedBy: null,         // Reset claim
         completed: false         // Reset status

@@ -25,7 +25,7 @@ const settingsId = "house-job-rules";
 export const periods = { day: "Daily", week: "Weekly", month: "Monthly" };
 
 export function ruleFor(job, templates = []) {
-  const rule = templates.find(t => t.id === settingsId)?.rules?.[job.title];
+  const rule = templates.find(t => t.id === settingsId)?.rules?.[job.recurringId || job.title];
   return rule ?? {
     amount: job.compensationAmount,
     limit: job.title === "Fold a basket" ? 3 : 1,
@@ -45,7 +45,64 @@ export function updateRules(templates, changes) {
     }
     rules[title] = { amount, limit, period: values.period };
   }
-  return [...templates.filter(t => t.id !== settingsId), { id: settingsId, title: "House job rules", rules }];
+  return [...templates.filter(t => t.id !== settingsId), { ...templates.find(t => t.id === settingsId), id: settingsId, title: "House job rules", rules }];
+}
+
+export const areas = [...rooms.map(room => room.name), "Other"];
+
+export function recurringJobs(templates) {
+  return templates.find(t => t.id === settingsId)?.customJobs || [];
+}
+
+function withCustomJobs(templates, jobs) {
+  return templates.map(t => t.id === settingsId ? { ...t, customJobs: jobs } : t);
+}
+
+export function saveRecurring(templates, draft) {
+  const jobs = recurringJobs(templates);
+  const title = draft.title.trim();
+  const steps = draft.checklist.split(/\r?\n/).map(step => step.trim()).filter(Boolean);
+  const expectedMinutes = Number(draft.expectedMinutes);
+  if (!title || !steps.length) throw new Error("Enter a title and at least one checklist step.");
+  if (!areas.includes(draft.area) || !Number.isSafeInteger(expectedMinutes) || expectedMinutes < 1) {
+    throw new Error("Choose an area and enter a whole number of minutes.");
+  }
+  if (draft.recurringId && !jobs.some(j => j.recurringId === draft.recurringId)) {
+    throw new Error("This job was removed on another screen. Cancel and add it again.");
+  }
+  const others = jobs.filter(j => j.recurringId !== draft.recurringId);
+  const taken = [...rooms.flatMap(room => room.jobs), ...others];
+  if (taken.some(j => j.title.toLowerCase() === title.toLowerCase())) {
+    throw new Error("Another recurring job already uses that title.");
+  }
+
+  // Keep a stable key across renames. The LAN dashboard can run outside a secure context.
+  const recurringId = draft.recurringId || "custom-" + crypto.getRandomValues(new Uint32Array(4)).join("-");
+  const job = {
+    recurringId, title, area: draft.area, icon: draft.icon.trim() || "⭐", expectedMinutes,
+    compensationType: "money", description: steps[0], successCriteria: steps.at(-1), steps,
+  };
+  const updated = updateRules(templates, { [recurringId]: draft.rule });
+  return withCustomJobs(updated, draft.recurringId
+    ? jobs.map(j => j.recurringId === recurringId ? job : j)
+    : [...jobs, job]);
+}
+
+export function removeRecurring(templates, recurringId) {
+  const jobs = recurringJobs(templates);
+  if (!jobs.some(job => job.recurringId === recurringId)) return templates;
+  const updated = withCustomJobs(templates, jobs.filter(j => j.recurringId !== recurringId));
+  return updated.map(t => {
+    if (t.id !== settingsId) return t;
+    const rules = { ...t.rules };
+    delete rules[recurringId];
+    return { ...t, rules };
+  });
+}
+
+function matchesJob(gig, job) {
+  if (job.recurringId || gig.recurringId) return gig.recurringId === job.recurringId;
+  return (gig.houseTitle || gig.title).trim().toLowerCase() === job.title.toLowerCase();
 }
 
 function startDay(today, period) {
@@ -58,10 +115,16 @@ function startDay(today, period) {
 }
 
 export function boardFor(gigs, today, templates = []) {
-  return rooms.map(room => ({ ...room, jobs: room.jobs.flatMap(job => {
+  const custom = recurringJobs(templates);
+  const groups = rooms.map(room => ({
+    ...room, jobs: [...custom.filter(j => j.area === room.name), ...room.jobs],
+  }));
+  const other = custom.filter(j => j.area === "Other");
+  if (other.length) groups.push({ name: "Other", color: "#c4b5fd", jobs: other });
+  return groups.map(room => ({ ...room, jobs: room.jobs.flatMap(job => {
     const rule = ruleFor(job, templates);
     const start = startDay(today, rule.period);
-    const used = gigs.filter(g => (g.houseTitle || g.title).trim().toLowerCase() === job.title.toLowerCase()
+    const used = gigs.filter(g => matchesJob(g, job)
       && (!g.completed || (g.finishedDay >= start && g.finishedDay <= today))).length;
     const remaining = rule.limit - used;
     return remaining > 0 ? [{ ...job, compensationAmount: rule.amount, remaining, period: rule.period }] : [];
@@ -72,7 +135,7 @@ export function releaseGig(gigs, id) {
   return gigs.flatMap(g => {
     if (g.id !== id || g.completed) return [g];
     // Let the board recreate this slot with the latest price and limit.
-    if (g.houseTitle || (g.source === "idea_bank" && rooms.some(r => r.jobs.some(j => j.title === g.title)))) return [];
+    if (g.recurringId || g.houseTitle || (g.source === "idea_bank" && rooms.some(r => r.jobs.some(j => j.title === g.title)))) return [];
     return [{ ...g, checked: [], claimedBy: null }];
   });
 }

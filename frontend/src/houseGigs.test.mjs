@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { rooms, boardFor, releaseGig, ruleFor, updateRules, readyForReview, stepsFor } from "./houseGigs.mjs";
+import { recurringJobs, saveRecurring, removeRecurring, rooms, boardFor, releaseGig, ruleFor, updateRules, readyForReview, stepsFor } from "./houseGigs.mjs";
 
 const jobs = rooms.flatMap(r => r.jobs);
 test("each area offers a quick job and two larger cash jobs", () => {
@@ -67,4 +67,53 @@ test("rule changes preserve unrelated templates and reject incomplete or fractio
   for (const limit of ["", -1, 1.5]) assert.throws(() => settings("day",limit));
   assert.throws(() => settings("bad"));
   assert.throws(() => updateRules([], {x:{amount:1.234,limit:1,period:"day"}}));
+});
+
+const draft = {
+  title: "Water plants", icon: "", area: "Other", expectedMinutes: "5",
+  checklist: "Check soil\r\n\n Water dry pots \nPut can away",
+  rule: { amount: "1.25", limit: "2", period: "week" },
+};
+
+test("custom checklists and pay survive built-in changes and weekly resets", () => {
+  const created = saveRecurring(settings("month"), draft);
+  const templates = updateRules(JSON.parse(JSON.stringify(created)), {
+    [jobs[1].title]: {amount: 2, limit: 2, period: "day"},
+  });
+  assert.equal(ruleFor(basket, templates).period, "month");
+  const offer = boardFor([], "2026-12-27", templates).at(-1).jobs[0];
+  assert.equal(offer.compensationAmount, 1.25);
+  assert.deepEqual(stepsFor(offer), ["Check soil", "Water dry pots", "Put can away"]);
+  const claim = {...offer, id:"c", claimedBy:"a", checked:[0,1]};
+  assert.ok(!readyForReview(claim, "a"));
+  assert.ok(readyForReview({...claim, checked:[0,1,2]}, "a"));
+  const completed = {...claim, completed:true, finishedDay:"2026-12-27"};
+  assert.equal(boardFor([claim, completed], "2026-12-27", templates).at(-1).jobs.length, 0);
+  assert.equal(boardFor([claim, completed], "2026-12-28", templates).at(-1).jobs[0].remaining, 1);
+});
+
+test("rename, move, pause and retire preserve current claims and original terms", () => {
+  const templates = saveRecurring([], draft);
+  const claim = {...boardFor([], "2026-12-27", templates).at(-1).jobs[0], id:"c", claimedBy:"a"};
+  const edit = {...draft, recurringId:claim.recurringId, area:"Organizing", title:"Plant care",
+    checklist:"New step", rule:{...draft.rule,amount:3}};
+  const next = saveRecurring(templates, edit);
+  const offer = boardFor([claim], "2026-12-27", next)[2].jobs[0];
+  assert.equal(offer.title, edit.title);
+  assert.equal(offer.remaining, 1);
+  assert.equal(offer.compensationAmount, 3);
+  assert.equal(claim.compensationAmount, 1.25);
+  assert.equal(claim.steps.length, 3);
+  const paused = saveRecurring(next, {...edit,rule:{...edit.rule,limit:0}});
+  assert.equal(boardFor([], "2026-12-27", paused)[2].jobs.length, 3);
+  assert.equal(recurringJobs(removeRecurring(next, claim.recurringId)).length, 0);
+  assert.deepEqual(releaseGig([claim], claim.id), []);
+});
+
+test("recurring gigs require distinct titles, whole minutes and a nonempty checklist", () => {
+  const templates = saveRecurring([], draft);
+  for (const change of [{title:" "}, {title:" WATER plants "}, {title:basket.title},
+    {checklist:" \n "}, {expectedMinutes:1.5}, {area:"unknown"}]) {
+    assert.throws(() => saveRecurring(templates, {...draft,...change}));
+  }
 });
