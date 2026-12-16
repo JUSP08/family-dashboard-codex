@@ -1,4 +1,5 @@
-
+import { stepsFor, readyForReview } from "./houseGigs.mjs";
+import HouseBoard from "./HouseBoard.jsx";
 
 import { parseCalendarDate, calendarEventDates, eventOccursOnDate } from "./calendarDates";
 import { compareScheduleEvents, deduplicateCalendarEvents } from "./calendarDisplay";
@@ -271,26 +272,7 @@ const CALENDAR_SOURCES = [
   { type: "google_api", id: "dfe3olntlh7eem1l3v7ra1tu3cfg8o3u@import.calendar.google.com", label: "RES Calendar", color: "border-rose-400" },
 ];
 
-const HOUSEHOLD_GIG_IDEAS = [
-  { title: "Sock Sort Sprint", description: "Match clean socks and put them in the right drawers.", successCriteria: "No loose sock pile left behind.", expectedMinutes: 10, compensationType: "tablet", compensationAmount: 10, icon: "🧦" },
-  { title: "Entryway Reset", description: "Line up shoes, hang bags, and clear the floor near the door.", successCriteria: "The entryway is walkable and tidy.", expectedMinutes: 10, compensationType: "tablet", compensationAmount: 10, icon: "👟" },
-  { title: "Trash Scout", description: "Empty small trash cans into the main trash.", successCriteria: "Bathrooms, bedrooms, and office bins are checked.", expectedMinutes: 10, compensationType: "money", compensationAmount: 1, icon: "🗑️" },
-  { title: "Dish Rescue", description: "Collect cups and dishes from shared rooms and bring them to the sink.", successCriteria: "No dishes left in living room or bedrooms.", expectedMinutes: 8, compensationType: "tablet", compensationAmount: 10, icon: "🍽️" },
-  { title: "Couch Crumb Patrol", description: "Clear couch cushions and vacuum or brush visible crumbs.", successCriteria: "Couch is ready to sit on.", expectedMinutes: 12, compensationType: "money", compensationAmount: 1, icon: "🛋️" },
-  { title: "Pet Water Check", description: "Refresh pet water bowls and wipe spills nearby.", successCriteria: "Bowls are full and the floor is dry.", expectedMinutes: 5, compensationType: "tablet", compensationAmount: 5, icon: "💧" },
-  { title: "Laundry Launch", description: "Move one load of laundry to the washer or dryer with help if needed.", successCriteria: "One load is started or moved forward.", expectedMinutes: 8, compensationType: "money", compensationAmount: 1, icon: "🧺" },
-  { title: "Book Shelf Rescue", description: "Put books back on shelves and straighten one reading area.", successCriteria: "Books are off the floor and shelves look neat.", expectedMinutes: 12, compensationType: "tablet", compensationAmount: 10, icon: "📚" },
-  { title: "Table Clear Mission", description: "Clear and wipe the kitchen table.", successCriteria: "Table is ready for the next meal.", expectedMinutes: 10, compensationType: "tablet", compensationAmount: 10, icon: "🧽" },
-  { title: "Toy Bin Sort", description: "Pick one toy bin and return stray toys to it.", successCriteria: "One bin is reset and the floor is clearer.", expectedMinutes: 15, compensationType: "tablet", compensationAmount: 15, icon: "🧸" },
-  { title: "Pantry Front-Face", description: "Straighten snacks, cereal, or cans on one shelf.", successCriteria: "One shelf is easy to scan.", expectedMinutes: 10, compensationType: "money", compensationAmount: 1, icon: "🥫" },
-  { title: "Bathroom Counter Reset", description: "Put away toothpaste, brushes, hair tools, and wipe the counter.", successCriteria: "Counter is clear and dry.", expectedMinutes: 10, compensationType: "tablet", compensationAmount: 10, icon: "🪥" },
-  { title: "Window Smudge Hunt", description: "Clean fingerprints from one glass door or window.", successCriteria: "Obvious smudges are gone.", expectedMinutes: 8, compensationType: "money", compensationAmount: 1, icon: "🪟" },
-  { title: "Backpack Cleanout", description: "Remove old papers, trash, and food from your backpack.", successCriteria: "Backpack is ready for tomorrow.", expectedMinutes: 10, compensationType: "tablet", compensationAmount: 10, icon: "🎒" },
-  { title: "Mailbox Runner", description: "Bring in mail and place it in the mail spot.", successCriteria: "Mailbox is empty and mail is sorted safely.", expectedMinutes: 5, compensationType: "tablet", compensationAmount: 5, icon: "📬" },
-  { title: "Stair Sweep", description: "Pick up items from the stairs and put them where they belong.", successCriteria: "Stairs are clear and safe.", expectedMinutes: 10, compensationType: "money", compensationAmount: 1, icon: "🪜" },
-  { title: "Fridge Quick Check", description: "Find expired snacks or empty containers with parent approval before tossing.", successCriteria: "Questionable items are shown to a parent.", expectedMinutes: 10, compensationType: "tablet", compensationAmount: 10, icon: "🧊" },
-  { title: "Remote Control Roundup", description: "Find remotes, game controllers, and chargers and return them to their spot.", successCriteria: "Shared electronics are easy to find.", expectedMinutes: 8, compensationType: "tablet", compensationAmount: 10, icon: "🎮" },
-];
+
 /* --------------------------------------------------
    HELPERS
 -------------------------------------------------- */
@@ -1407,18 +1389,11 @@ const CoachView = ({
     </div>
   );
 };
-/* --------------------------------------------------
-   GIGS VIEW (Updated: Redemption & Notifications)
--------------------------------------------------- */
-
-/* --------------------------------------------------
-   GIGS VIEW (Pure Task Board)
--------------------------------------------------- */
+// Household jobs and parent review
 const GigsView = ({ theme, gigs, setGigs, childrenData = [], wallet, setWallet, gigRequests = [], setGigRequests }) => {
   const kids = (childrenData || []).filter(c => c.role === "child");
   const [selectedChildId, setSelectedChildId] = useState(() => kids[0]?.id || "");
-  const [activePanel, setActivePanel] = useState("mine");
-  const [ideaOffset, setIdeaOffset] = useState(0);
+  const [panel, setActivePanel] = useState(null);
   const [requestSent, setRequestSent] = useState(false);
   const [recentlyCompletedId, setRecentlyCompletedId] = useState(null);
   const [requestForm, setRequestForm] = useState({
@@ -1431,7 +1406,8 @@ const GigsView = ({ theme, gigs, setGigs, childrenData = [], wallet, setWallet, 
   const [pendingGigId, setPendingGigId] = useState(null);
   const [pinInput, setPinInput] = useState("");
   const [pinError, setPinError] = useState(false);
-  const PARENT_PIN = "8675";
+  const [checking, setChecking] = useState(false);
+  const currentReview = useRef(null);
 
   useEffect(() => {
     if (!kids.some(child => child.id === selectedChildId)) {
@@ -1441,7 +1417,7 @@ const GigsView = ({ theme, gigs, setGigs, childrenData = [], wallet, setWallet, 
 
   const initiateCompletion = (gigId) => {
     const gig = gigs.find(g => g.id === gigId);
-    if (!gig) return;
+    if (!readyForReview(gig, selectedChildId)) return;
 
     // 1. SUNDAY GUARD
     const today = new Date();
@@ -1462,7 +1438,7 @@ const GigsView = ({ theme, gigs, setGigs, childrenData = [], wallet, setWallet, 
           ...prev,
           [gig.claimedBy]: {
             ...current,
-            money: gig.compensationType === 'money' ? current.money + amount : current.money,
+            money: gig.compensationType === 'money' ? Number(current.money || 0) + amount : current.money,
             time: gig.compensationType !== 'money' ? current.time + amount : current.time
           }
         };
@@ -1470,7 +1446,7 @@ const GigsView = ({ theme, gigs, setGigs, childrenData = [], wallet, setWallet, 
     }
 
     // 3. UPDATE GIG STATE
-    setGigs(prev => prev.map(g => g.id === gigId ? { ...g, completed: true } : g));
+    setGigs(prev => prev.map(g => g.id === gigId ? { ...g, completed: true, finishedDay: getLocalDateKey(), finishedAt: Date.now() } : g));
 
     // 4. SEND TO API
     const payload = { child_id: gig.claimedBy, amount: gig.compensationAmount, type: gig.compensationType, gig_name: gig.title };
@@ -1479,20 +1455,32 @@ const GigsView = ({ theme, gigs, setGigs, childrenData = [], wallet, setWallet, 
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
       }).catch(err => console.error("Failed to send to HA:", err));
     }
+    return true;
   };
 
   const handlePinClick = (num) => { if (pinInput.length < 4) { setPinInput(prev => prev + num); setPinError(false); } };
   const handlePinBackspace = () => { setPinInput(prev => prev.slice(0, -1)); };
-  const handlePinSubmit = () => {
-    if (pinInput === PARENT_PIN) {
-      const completedId = pendingGigId;
-      initiateCompletion(completedId);
-      setRecentlyCompletedId(completedId);
+  const handlePinSubmit = async () => {
+    if (checking || !pendingGigId) return;
+    setChecking(true);
+    const snapshot = currentReview.current;
+    try {
+      // Discard login cookies so checking a job never unlocks Settings.
+      const response = await fetch("/api/admin/login", {
+        method: "POST", credentials: "omit", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pin: pinInput }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.error || "Check the PIN.");
+      if (snapshot === currentReview.current && initiateCompletion(pendingGigId)) {
+        setRecentlyCompletedId(pendingGigId);
+      }
       closePinPad();
-    } else {
-      setPinError(true);
+    } catch (error) {
+      setPinError(error.message);
       setPinInput("");
-      setTimeout(() => setPinError(false), 500);
+    } finally {
+      setChecking(false);
     }
   };
   const closePinPad = () => { setShowPinPad(false); setPendingGigId(null); setPinInput(""); setPinError(false); };
@@ -1505,24 +1493,37 @@ const GigsView = ({ theme, gigs, setGigs, childrenData = [], wallet, setWallet, 
   };
   const unclaimGig = (gigId) => {
     if (window.confirm("Put this gig back so someone else can choose it?")) {
-      setGigs((prev) => prev.map((g) => (g.id === gigId ? { ...g, claimedBy: null, completed: false } : g)));
+      setGigs((prev) => prev.map((g) => (g.id === gigId ? { ...g, checked: [], claimedBy: null, completed: false } : g)));
       setActivePanel("find");
     }
   };
 
-  const openGigs = gigs.filter(g => !g.claimedBy && !g.completed);
+
   const claimedGigs = gigs.filter(g => g.claimedBy && !g.completed);
   const completedGigs = gigs.filter(g => g.completed);
   const selectedChild = kids.find(child => child.id === selectedChildId);
   const activeGig = claimedGigs.find(gig => gig.claimedBy === selectedChildId);
-  const childHistory = completedGigs.filter(gig => gig.claimedBy === selectedChildId).slice(-3).reverse();
+  const activePanel = panel || (activeGig ? "mine" : "find");
+  const steps = stepsFor(activeGig);
+  const ready = readyForReview(activeGig, selectedChildId);
+  useEffect(() => {
+    currentReview.current = JSON.stringify([activeGig, selectedChildId, pendingGigId]);
+    return () => { currentReview.current = null; };
+  }, [activeGig, selectedChildId, pendingGigId]);
+  const toggleStep = index => setGigs(prev => prev.map(g => {
+    if (g.id !== activeGig.id || g.completed || g.claimedBy !== selectedChildId) return g;
+    const checked = g.checked || [];
+    return { ...g, checked: checked.includes(index) ? checked.filter(i => i !== index) : [...checked, index] };
+  }));
+  const childHistory = completedGigs.filter(gig => gig.claimedBy === selectedChildId)
+    .reverse().sort((a,b) => (b.finishedAt || 0) - (a.finishedAt || 0)).slice(0, 3);
   const childWallet = wallet?.[selectedChildId] || { money: 0, time: 0 };
   const childPendingRequests = gigRequests.filter(req =>
     req.status !== "approved" &&
     req.status !== "declined" &&
     (req.childId || req.requestedBy) === selectedChildId
   );
-  const ideaCards = [0, 1, 2].map((n) => HOUSEHOLD_GIG_IDEAS[(ideaOffset + n) % HOUSEHOLD_GIG_IDEAS.length]);
+
 
   const queueGigRequest = (payload) => {
     if (!setGigRequests) return;
@@ -1591,8 +1592,8 @@ const GigsView = ({ theme, gigs, setGigs, childrenData = [], wallet, setWallet, 
               <WandSparkles className="w-6 h-6" />
             </div>
             <div>
-              <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">Gigs</h1>
-              <p className="text-sm text-slate-400 mt-0.5">Choose one helpful thing. Finish it well.</p>
+              <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">House gigs</h1>
+              <p className="text-sm text-slate-400 mt-0.5">Pick a job that needs doing. Get a parent’s OK to earn.</p>
             </div>
           </div>
 
@@ -1603,7 +1604,7 @@ const GigsView = ({ theme, gigs, setGigs, childrenData = [], wallet, setWallet, 
                 <button
                   key={child.id}
                   type="button"
-                  onClick={() => { setSelectedChildId(child.id); setActivePanel("mine"); setRecentlyCompletedId(null); setRequestSent(false); }}
+                  onClick={() => { setSelectedChildId(child.id); setActivePanel(null); setRecentlyCompletedId(null); setRequestSent(false); }}
                   className={`shrink-0 flex items-center gap-2 rounded-2xl border px-2.5 py-2 transition-all ${isSelected ? "bg-white text-slate-950 border-white shadow-lg" : "bg-white/5 text-slate-300 border-white/10 hover:bg-white/10"}`}
                   aria-pressed={isSelected}
                 >
@@ -1617,7 +1618,7 @@ const GigsView = ({ theme, gigs, setGigs, childrenData = [], wallet, setWallet, 
 
         {selectedChild && (
           <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4">
-            <p className="text-sm text-slate-300"><span className="font-black text-white">Hi, {selectedChild.name}.</span> What would you like to do?</p>
+            <p className="text-sm text-slate-300"><span className="font-black text-white">Hi, {selectedChild.name}.</span> Here’s your balance.</p>
             <div className="flex gap-2 text-xs font-bold">
               <span className="rounded-full bg-emerald-500/10 border border-emerald-400/20 px-3 py-1.5 text-emerald-200">${Number(childWallet.money || 0).toFixed(2)}</span>
               <span className="rounded-full bg-violet-500/10 border border-violet-400/20 px-3 py-1.5 text-violet-200">{Number(childWallet.time || 0)} minutes</span>
@@ -1636,8 +1637,8 @@ const GigsView = ({ theme, gigs, setGigs, childrenData = [], wallet, setWallet, 
         <>
           <nav className="grid grid-cols-3 gap-2 rounded-2xl border border-white/10 bg-slate-950/35 p-2 mb-4" aria-label="Gigs sections">
             {[
-              { id: "mine", label: "My gig", icon: Check },
-              { id: "find", label: "Pick a gig", icon: Sparkles },
+              { id: "mine", label: "My job", icon: Check },
+              { id: "find", label: "Job board", icon: Sparkles },
               { id: "idea", label: "My idea", icon: Lightbulb },
             ].map(item => {
               const Icon = item.icon;
@@ -1682,23 +1683,17 @@ const GigsView = ({ theme, gigs, setGigs, childrenData = [], wallet, setWallet, 
                   </div>
 
                   <div className="mt-6 rounded-2xl bg-slate-950/45 border border-white/10 p-4 sm:p-5">
-                    <h3 className="text-sm font-black text-white mb-3">What finished looks like</h3>
-                    <div className="space-y-3">
-                      {[
-                        activeGig.description || "Do the helpful job shown above.",
-                        activeGig.successCriteria || "Check the area and make sure the job is complete.",
-                        "Ask a parent to check it with you.",
-                      ].map((step, index) => (
-                        <div key={`${activeGig.id}-step-${index}`} className="flex items-start gap-3 text-sm text-slate-300">
-                          <span className="w-7 h-7 shrink-0 rounded-full bg-indigo-500/15 border border-indigo-300/20 flex items-center justify-center text-xs font-black text-indigo-200">{index + 1}</span>
-                          <span className="pt-1 leading-relaxed">{step}</span>
-                        </div>
-                      ))}
-                    </div>
+                    <h3 className="text-sm font-black text-white mb-3">Your checklist · {steps.filter((_, i) => activeGig.checked?.includes(i)).length} of {steps.length}</h3>
+                    {steps.map((step, i) => (
+                      <label key={i} className="flex items-center gap-4 py-3 cursor-pointer border-t border-white/10 text-lg text-white">
+                        <input type="checkbox" className="w-6 h-6 accent-emerald-400 shrink-0" checked={!!activeGig.checked?.includes(i)} onChange={() => toggleStep(i)} />
+                        <span className={activeGig.checked?.includes(i) ? "line-through text-slate-400" : ""}>{step}</span>
+                      </label>
+                    ))}
                   </div>
 
                   <div className="mt-5 grid gap-2 sm:grid-cols-[1fr_auto]">
-                    <button type="button" onClick={() => { setPendingGigId(activeGig.id); setShowPinPad(true); }} className="min-h-14 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-emerald-950 text-base font-black flex items-center justify-center gap-2 transition-all active:scale-[0.98]"><Check className="w-5 h-5" />I’m finished</button>
+                    <button disabled={!ready} type="button" onClick={() => { setPendingGigId(activeGig.id); setShowPinPad(true); }} className="disabled:opacity-50 min-h-14 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-emerald-950 text-base font-black flex items-center justify-center gap-2 transition-all active:scale-[0.98]"><Check className="w-5 h-5" />Ask a parent to check</button>
                     <button type="button" onClick={() => unclaimGig(activeGig.id)} className="min-h-14 rounded-2xl border border-white/10 bg-white/5 px-5 text-sm font-bold text-slate-300 hover:bg-white/10">Choose a different gig</button>
                   </div>
                   <p className="text-center text-xs text-slate-500 mt-3">A parent will check the work before the reward is added.</p>
@@ -1708,7 +1703,7 @@ const GigsView = ({ theme, gigs, setGigs, childrenData = [], wallet, setWallet, 
                   <div className="text-5xl mb-4">🌟</div>
                   <h2 className="text-2xl font-black text-white">Ready for a gig?</h2>
                   <p className="text-sm text-slate-400 mt-2 max-w-md mx-auto">Pick one helpful job. You only need to focus on one at a time.</p>
-                  <button type="button" onClick={() => setActivePanel("find")} className="mt-6 min-h-14 rounded-2xl bg-white text-slate-950 px-6 text-base font-black">Show me 3 choices</button>
+                  <button type="button" onClick={() => setActivePanel("find")} className="mt-6 min-h-14 rounded-2xl bg-white text-slate-950 px-6 text-base font-black">See the job board</button>
                 </section>
               )}
 
@@ -1732,40 +1727,9 @@ const GigsView = ({ theme, gigs, setGigs, childrenData = [], wallet, setWallet, 
           )}
 
           {activePanel === "find" && (
-            <section className="rounded-[2rem] border border-white/10 bg-slate-950/30 p-4 sm:p-6">
-              <div className="flex items-center justify-between gap-3 mb-5">
-                <div>
-                  <h2 className="text-xl font-black text-white">Pick one</h2>
-                  <p className="text-sm text-slate-400 mt-1">Three clear choices—no endless scrolling.</p>
-                </div>
-                <button type="button" onClick={() => setIdeaOffset(prev => (prev + 3) % HOUSEHOLD_GIG_IDEAS.length)} className="shrink-0 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-bold text-slate-300 hover:bg-white/10 flex items-center gap-2"><RefreshCw className="w-3.5 h-3.5" />New choices</button>
-              </div>
-
-              {activeGig ? (
-                <div className="rounded-2xl border border-indigo-300/20 bg-indigo-500/10 p-5 text-center">
-                  <p className="text-sm font-bold text-indigo-100">Finish or release <span className="font-black">{activeGig.title}</span> before choosing another gig.</p>
-                  <button type="button" onClick={() => setActivePanel("mine")} className="mt-3 rounded-xl bg-white text-slate-950 px-4 py-2.5 text-sm font-black">Back to my gig</button>
-                </div>
-              ) : (
-                <div className="grid gap-3 md:grid-cols-3">
-                  {[...openGigs.slice(0, 3), ...ideaCards].filter((item, index, list) => list.findIndex(other => other.title === item.title) === index).slice(0, 3).map(choice => {
-                    const isPostedGig = Boolean(choice.id);
-                    return (
-                      <article key={choice.id || choice.title} className="rounded-2xl border border-white/10 bg-slate-900/55 p-4 sm:p-5 flex flex-col min-h-[270px]">
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="w-14 h-14 rounded-2xl bg-slate-950/60 border border-white/10 flex items-center justify-center text-3xl">{choice.icon || "✨"}</div>
-                          <span className="rounded-full bg-emerald-500/10 border border-emerald-400/20 px-2.5 py-1 text-xs font-black text-emerald-200">{getRewardLabel(choice)}</span>
-                        </div>
-                        <h3 className="text-lg font-black text-white mt-4 leading-tight">{choice.title}</h3>
-                        <p className="text-sm text-slate-400 mt-2 leading-relaxed">{choice.description}</p>
-                        {choice.expectedMinutes && <p className="text-xs text-slate-500 mt-3 flex items-center gap-1.5"><Clock className="w-3.5 h-3.5" />About {choice.expectedMinutes} minutes</p>}
-                        <button type="button" onClick={() => isPostedGig ? claimGig(choice.id) : acceptIdea(choice, selectedChildId)} className="mt-auto min-h-12 rounded-xl bg-white text-slate-950 text-sm font-black hover:bg-emerald-100 transition-colors">Choose this</button>
-                      </article>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
+            <HouseBoard gigs={gigs} today={getLocalDateKey()} activeGig={activeGig}
+              resume={() => setActivePanel("mine")} child={selectedChild}
+              claim={job => job.id ? claimGig(job.id) : acceptIdea(job, selectedChildId)} />
           )}
 
           {activePanel === "idea" && (
@@ -1808,13 +1772,13 @@ const GigsView = ({ theme, gigs, setGigs, childrenData = [], wallet, setWallet, 
       )}
 
       {/* PIN PAD */}
-      {showPinPad && (
+      {showPinPad && pendingGigId === activeGig?.id && ready && (
         <div role="dialog" aria-label="Gig" aria-modal="true" className="fixed inset-0 z-50 bg-slate-900/90 backdrop-blur-md flex flex-col items-center justify-center p-4 animate-in fade-in duration-200">
           <div className="bg-slate-800 border border-white/10 rounded-3xl p-6 shadow-2xl w-full max-w-xs flex flex-col gap-4">
-            <div className="text-center"><div className="flex items-center justify-center gap-2 text-slate-200"><Lock className="w-4 h-4" /><span className="text-xs font-bold uppercase tracking-widest">Parent check</span></div><p className="text-xs text-slate-500 mt-2">Enter the parent PIN after checking the finished gig.</p></div>
+            <div className="text-center"><div className="flex items-center justify-center gap-2 text-slate-200"><Lock className="w-4 h-4" /><span className="text-xs font-bold uppercase tracking-widest">Parent check</span></div><p className="text-xs text-slate-500 mt-2">{pinError || `${selectedChild?.name} · ${activeGig.title} · ${getRewardLabel(activeGig)}`}</p></div>
             <div className={`h-12 bg-slate-900 rounded-xl flex items-center justify-center gap-2 text-2xl font-mono text-white tracking-[0.5em] border border-white/5 ${pinError ? 'border-rose-500 animate-pulse text-rose-500' : ''}`}>{"•".repeat(pinInput.length)}{pinInput.length < 4 && <span className="opacity-20 animate-pulse">|</span>}</div>
             <div className="grid grid-cols-3 gap-3">{[1, 2, 3, 4, 5, 6, 7, 8, 9].map(num => (<button key={num} onClick={() => handlePinClick(num.toString())} className="h-14 rounded-xl bg-slate-700/50 hover:bg-slate-600 text-white text-xl font-bold transition-colors active:scale-95">{num}</button>))}<button onClick={closePinPad} className="h-14 rounded-xl text-slate-500 text-xs font-bold hover:text-white uppercase tracking-wider">Cancel</button><button onClick={() => handlePinClick("0")} className="h-14 rounded-xl bg-slate-700/50 hover:bg-slate-600 text-white text-xl font-bold transition-colors active:scale-95">0</button><button onClick={handlePinBackspace} className="h-14 rounded-xl text-rose-400 hover:text-rose-300 hover:bg-rose-900/20 flex items-center justify-center active:scale-95"><Delete className="w-6 h-6" /></button></div>
-            <button onClick={handlePinSubmit} disabled={pinInput.length !== 4} className="w-full py-3 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold rounded-xl shadow-lg mt-2 transition-all">Approve completion</button>
+            <button onClick={handlePinSubmit} disabled={checking || pinInput.length !== 4} className="w-full py-3 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold rounded-xl shadow-lg mt-2 transition-all">Approve completion</button>
           </div>
         </div>
       )}
@@ -2486,6 +2450,7 @@ const SettingsView = ({
     if (window.confirm(`Repost "${gig.title}" to the Open board?`)) {
       const newGig = {
         ...gig,
+        checked: [], finishedDay: null, finishedAt: null,
         id: `gig-${Date.now()}`, // New ID for the new instance
         claimedBy: null,         // Reset claim
         completed: false         // Reset status
