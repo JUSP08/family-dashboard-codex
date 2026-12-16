@@ -51,7 +51,7 @@ export default function MorningBriefingPanel({ toolbarTarget, showLabel = false 
         {data.warnings.length>0 && <div className="morning-warning" role="alert">{data.warnings.map(w=><p key={w}>{w}</p>)}</div>}
         {data.delivery && <p className="morning-note">Scheduled run: {data.delivery.status.replaceAll('_',' ')}. This is a software result, not confirmation that sound was heard.</p>}
         <div className="morning-grid">
-          <article><h3>Weather in Bethel</h3><p>{data.weather.summary}</p><a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Forecast: Open-Meteo</a></article>
+          <article><h3>Weather in Bethel</h3><p>{data.weather.summary}</p><a href={data.weather.source_url || "https://forecast.weather.gov/MapClick.php?lat=41.3712&lon=-73.414&FcstType=digital"} target="_blank" rel="noreferrer">Forecast: {data.weather.source || "National Weather Service"}</a></article>
           <article><h3>Bus-alert health</h3><p>{data.bus.summary}</p><small>This is not a bus-arrival announcement.</small></article>
           <article><h3>Family calendar</h3><Events events={data.agenda} empty={data.warnings.length?'Calendar information may be incomplete.':'No other events found in the calendars checked.'}/></article>
           <article><h3>School reminders</h3><Events events={data.school_reminders} empty="No reminders found in calendar titles. This does not confirm that school is open."/></article>

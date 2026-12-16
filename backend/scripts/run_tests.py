@@ -11,6 +11,7 @@ def main():
     sys.path.insert(0, str(backend))
     with tempfile.TemporaryDirectory(prefix="dashboard-tests-") as directory:
         os.environ.update(
+            HOME=directory, USERPROFILE=directory,
             SQLITE_PATH=str(Path(directory) / "dashboard.db"),
             DASHBOARD_ADMIN_PIN="2468",
             DASHBOARD_SECRET_KEY="isolated-test-secret-not-production",

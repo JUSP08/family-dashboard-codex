@@ -9,9 +9,9 @@ from services import bus_alert_service as bus
 
 def event():
     return {'time_fired':'2026-11-09T12:44:45+00:00', 'data': {
-        'entry_id':bus.IMAP_ENTRY,'sender':'support@myfirstview.com','username':'jlindst@gmail.com',
+        'entry_id':bus.IMAP_ENTRY,'sender':'support@myfirstview.com','username':'test@example.org',
         'subject':'First View: Distance-Based Notification','initial':True,'uid':'14085',
-        'date':'2026-11-09T12:44:41+00:00','text':'HANNAH notification near private stop'}}
+        'date':'2026-11-09T12:44:41+00:00','text':'CASEY notification near private stop'}}
 
 
 def trace():
@@ -23,16 +23,24 @@ def trace():
 
 class BusTests(unittest.TestCase):
     def setUp(self):
+        settings=patch.multiple(bus, IMAP_ENTRY='test', MAILBOX='test@example.org',
+                                GROUPS={'a':('middle',['Casey']), 'b':('high',['Jordan'])})
+        settings.start()
+        self.addCleanup(settings.stop)
         self.temp=tempfile.TemporaryDirectory()
         self.db=patch.object(bus,'DB_PATH',Path(self.temp.name)/'bus.db');self.db.start()
         self.now=bus.stamp('2026-11-09T12:44:50+00:00')
         self.clock=patch.object(bus.time,'time',return_value=self.now);self.clock.start()
     def tearDown(self):
         self.clock.stop();self.db.stop();self.temp.cleanup()
+    def test_only_matching_group_records_trace(self):
+        self.assertIsNone(bus.parse_trace(trace(), 'b'))
+        self.assertEqual(bus.parse_trace(trace(), 'a')['status'], 'submitted')
+
     def test_fresh_morning_and_privacy(self):
         result=bus.parse_email(event())
-        self.assertTrue(result['eligible']);self.assertEqual(result['children'],['Hannah'])
-        self.assertNotIn('private',str(result));self.assertNotIn('jlindst',str(result))
+        self.assertTrue(result['eligible']);self.assertEqual(result['children'],['Casey'])
+        self.assertNotIn('private',str(result));self.assertNotIn('test@example.org',str(result))
     def test_reject_other_mail_and_replayed_updates(self):
         for key,value in [('sender','someone@example.com'),('username','other'),('entry_id','other'),('subject','other'),('initial',False)]:
             e=event();e['data'][key]=value;self.assertIsNone(bus.parse_email(e))

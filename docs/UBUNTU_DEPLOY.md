@@ -1,7 +1,7 @@
 # Ubuntu Dashboard Deployment
 
 The Ubuntu dashboard lives at `~/family-dashboard-codex`. Runtime data is kept
-outside Git in `backend/data/family_dashboard.db` and `backend/.env`.
+outside Git in `backend/backend/data/family_dashboard.db` and `backend/.env`.
 
 ## Routine update
 
@@ -40,12 +40,13 @@ cd ~/family-dashboard-codex
 
 The script:
 
-1. Refuses to overwrite tracked local source changes or divergent history.
-2. Fetches and fast-forwards to `origin/main`.
-3. Stops only the Python dashboard process listening on port 8099.
-4. Backs up the newest dashboard database, `.env`, and prior commit ID under
-   `~/family-dashboard-backups/<timestamp>/`.
-5. Restores the database to the canonical `backend/data` location.
+1. Requires a clean tracked checkout on main and fetches origin/main.
+2. Checks fast-forward eligibility, private settings, systemd ownership of port
+   8099, the morning briefing window and the bus monitor.
+3. Stops the single family-dashboard.service user unit.
+4. Backs up the live SQLite database, environment and source revision under
+   ~/family-dashboard-backups/<timestamp>/ and verifies the SQLite copy.
+5. Fast-forwards main without moving either database directory.
 6. Updates Python and Node dependencies and builds the frontend.
 7. Starts the backend and waits for a successful health check.
 
@@ -92,12 +93,30 @@ git fetch --prune origin
 git reset --hard origin/main
 ```
 
-Restore the database to `backend/data/family_dashboard.db`, restore
+Restore the database to `backend/backend/data/family_dashboard.db`, restore
 `backend/.env`, and run `./ops/update-dashboard.sh`. The hard reset is only for
 this one-time transition; routine deployments use the guarded fast-forward
 workflow above.
 
 ## Private configuration
+
+The systemd user unit starts in the backend directory. Check the effective
+database path before recovery. Preserve both data directories. Never start
+another copy of the dashboard alongside the service.
+
+Keep family-profile.json and dashboard-settings.json under
+~/.config/family-dashboard-school-email with permissions 0600. Back them up
+privately alongside the systemd unit. The latter JSON file contains a greeting,
+school_instructions, optional soccer_key, musical_key, play_child, football_child
+and football_key preferences, and a bus object. Use this fictional example
+for the bus object, replacing all values locally.
+
+    {"entry_id":"example","mailbox":"example@example.org","groups":{"example-id":["middle",["Casey"]]}}
+
+The household profile controls confirmed activities, individual review decisions
+and school reminders. Keep Hermes as the only school calendar writer. Leave
+Home Assistant in charge of speaker and device actions.
+
 
 Keep installation-specific values in `backend/.env`. At minimum, verify the
 settings needed by the enabled integrations:
@@ -114,12 +133,6 @@ QUSTODIO_PROFILES_JSON
 Never paste these values into chat, commit them, or include them in screenshots.
 
 ## Automatic browser refresh and fullscreen
-
-The school-email branch history is included in main. Existing checkouts on
-`codex/school-email-briefing` can fast-forward to main through the normal launcher;
-do not reset the checkout or add private runtime files to Git. This source merge
-does not install Hermes, copy its private credentials, or enable scheduled speech.
-Those remain controlled by the existing Ubuntu installation and backend `.env`.
 
 Offline backend verification (with dependencies installed):
 
@@ -161,4 +174,4 @@ This launcher does not install a browser or configure startup after reboot.
 
 Every routine update prints its backup directory. To restore data, stop the
 dashboard and copy that directory's `family_dashboard.db` and `.env` back into
-`backend/data/family_dashboard.db` and `backend/.env`, then restart the backend.
+`backend/backend/data/family_dashboard.db` and `backend/.env`, then restart the backend.

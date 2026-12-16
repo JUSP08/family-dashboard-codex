@@ -34,6 +34,7 @@ const result = deduplicateCalendarEvents(events).filter(event =>
     title: event.title.replace(/\s+/g,' ').trim().slice(0,220),
     sources: event.calendarLabels || [event.calendarLabel],
     all_day: Boolean(event.allDayStart) || event.time === 'All Day',
+    optional: event.rawCustomData?.optional === true,
     start: event.startInstant,
     cancelled: /\b(cancelled|canceled)\b/i.test(event.title),
   })).sort((a,b) => Number(b.all_day)-Number(a.all_day) || (Date.parse(a.start)||0)-(Date.parse(b.start)||0) || a.title.localeCompare(b.title));

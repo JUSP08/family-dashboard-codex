@@ -12,3 +12,8 @@
 localstate-export*.json
 frontend/src/*BU*.jsx
 frontend/src/*Copy*.jsx
+**/.env.backup*
+**/.dashboard-secret
+backend/dashboard.log
+**/dashboard-settings.json
+**/family-profile.json

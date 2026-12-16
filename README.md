@@ -1,5 +1,7 @@
 # Family Dashboard
 
+Develop and release from GitHub main. See [workflow](AGENTS.md) and [Ubuntu deployment](docs/UBUNTU_DEPLOY.md).
+
 A React/Vite family command center with a Flask/Waitress backend. The dashboard
 includes calendars, Daily Coach activities, gigs, balances, school menus,
 suggestions, rewards, and Home Assistant smart-home controls.

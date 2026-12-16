@@ -71,3 +71,32 @@ export function deduplicateCalendarEvents(events) {
   }
   return [...groups.values()].flat();
 }
+
+function scheduleStart(event) {
+  if (event.allDayStart) return Infinity;
+  if (event.isCustom) {
+    const raw = event.rawCustomData;
+    const clock = raw?.startTime || raw?.time;
+    if (!clock) return Infinity;
+    const [hour, minute] = clock.split(':').map(Number);
+    const local = new Date(event.rawDate);
+    const start = local.setHours(hour, minute, 0, 0);
+    return Number.isFinite(start) ? start : Infinity;
+  }
+  const start = Date.parse(event.startInstant);
+  return Number.isFinite(start) ? start : Infinity;
+}
+
+function isOptional(event) {
+  return event.optional === true || event.rawCustomData?.optional === true ||
+    /^\s*(?:optional\b|\[optional\]|\(optional\))|(?:\s|^)(?:\[optional\]|\(optional\))\s*$/i.test(event.title || '');
+}
+
+// Called after filtering to one day. Preserve the source order for ties.
+export function compareScheduleEvents(a, b) {
+  const group = Number(isOptional(a)) - Number(isOptional(b));
+  if (group) return group;
+  const first = scheduleStart(a);
+  const second = scheduleStart(b);
+  return first === second ? 0 : first - second;
+}

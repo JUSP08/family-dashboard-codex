@@ -1,15 +1,21 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+umask 077
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
-for command_name in git npm curl ss python3; do
+for command_name in git npm curl ss python3 systemctl; do
   command -v "$command_name" >/dev/null 2>&1 || {
     echo "Missing required command: $command_name" >&2
     exit 1
   }
 done
+
+if [ "$(git branch --show-current)" != main ]; then
+  echo "Deploy from main only." >&2
+  exit 1
+fi
 
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
   echo "Tracked source files have local changes. Commit or review them before updating:" >&2
@@ -26,47 +32,40 @@ if ! git merge-base --is-ancestor HEAD origin/main; then
   exit 1
 fi
 
-listener_pid="$(
-  ss -ltnp 'sport = :8099' 2>/dev/null |
-    sed -n 's/.*pid=\([0-9]\+\).*/\1/p' |
-    head -n1
-)"
-
-if [ -n "$listener_pid" ]; then
-  listener_command="$(ps -p "$listener_pid" -o args=)"
-  case "$listener_command" in
-    *python*app.py*)
-      echo "Stopping dashboard PID $listener_pid..."
-      kill "$listener_pid"
-      for _ in $(seq 1 20); do
-        kill -0 "$listener_pid" 2>/dev/null || break
-        sleep 0.5
-      done
-      ;;
-    *)
-      echo "Port 8099 belongs to an unexpected process: $listener_command" >&2
-      exit 1
-      ;;
-  esac
-elif curl -fsS http://127.0.0.1:8099/health >/dev/null 2>&1; then
-  echo "Dashboard is reachable, but its process could not be identified safely." >&2
+test -s "$HOME/.config/family-dashboard-school-email/dashboard-settings.json" || {
+  echo "Missing private dashboard settings" >&2
   exit 1
-fi
+}
+unit=family-dashboard.service
+systemctl --user is-active --quiet "$unit" || { echo "Managed dashboard must be active"; exit 1; }
+owner=$(systemctl --user show -p MainPID --value "$unit")
+[[ "$owner" =~ ^[1-9][0-9]*$ ]] || exit 1
+ss -ltnp 'sport = :8099' | grep -Fq "pid=$owner," || { echo "Dashboard owner mismatch"; exit 1; }
+python3 - <<'PY'
+import json, urllib.request, datetime, zoneinfo
+now=datetime.datetime.now(zoneinfo.ZoneInfo("America/New_York"))
+if now.weekday()<5 and 445 <= now.hour*60+now.minute < 455:
+    raise SystemExit("Morning briefing window")
+with urllib.request.urlopen('http://127.0.0.1:8099/api/bus-alerts',timeout=4) as r:
+    state=json.load(r)
+if not state.get('connected') or 'active' not in state or state['active'] or state.get('warnings'):
+    raise SystemExit('Bus monitor is busy or uncertain')
+PY
+systemctl --user stop "$unit"
+trap 'systemctl --user start "$unit"' EXIT
 
 timestamp="$(date +%Y%m%d-%H%M%S)"
 backup_dir="$HOME/family-dashboard-backups/$timestamp"
 mkdir -p "$backup_dir"
 
-live_db="$(
-  find backend -type f -name family_dashboard.db -printf '%T@ %p\n' 2>/dev/null |
-    sort -nr |
-    head -n1 |
-    cut -d' ' -f2-
-)"
-
-if [ -n "$live_db" ] && [ -f "$live_db" ]; then
-  cp -a "$live_db" "$backup_dir/family_dashboard.db"
-fi
+live_db=backend/backend/data/family_dashboard.db
+test -s "$live_db" || { echo "Expected live DB missing"; exit 1; }
+backend/.venv/bin/python - "$live_db" "$backup_dir/family_dashboard.db" <<'PY'
+import sqlite3,sys
+with sqlite3.connect("file:"+sys.argv[1]+"?mode=ro",uri=True) as src, sqlite3.connect(sys.argv[2]) as dst:
+    src.backup(dst)
+    if dst.execute("pragma quick_check").fetchone()!=("ok",): raise SystemExit(1)
+PY
 if [ -f backend/.env ]; then
   cp -a backend/.env "$backup_dir/.env"
 fi
@@ -74,14 +73,6 @@ git rev-parse HEAD > "$backup_dir/source-commit.txt"
 
 echo "Backup created at $backup_dir"
 git merge --ff-only origin/main
-
-mkdir -p backend/data
-if [ -f "$backup_dir/family_dashboard.db" ]; then
-  cp -a "$backup_dir/family_dashboard.db" backend/data/family_dashboard.db
-fi
-if [ -f "$backup_dir/.env" ]; then
-  cp -a "$backup_dir/.env" backend/.env
-fi
 
 if [ ! -x backend/.venv/bin/python ]; then
   python3 -m venv backend/.venv
@@ -93,12 +84,8 @@ npm --prefix frontend ci
 npm --prefix frontend run build
 
 echo "Starting dashboard..."
-cd backend
-nohup ./.venv/bin/python app.py > dashboard.log 2>&1 &
-dashboard_pid=$!
-echo "$dashboard_pid" > data/dashboard.pid
-cd "$REPO_ROOT"
-
+systemctl --user start "$unit"
+trap - EXIT
 healthy=false
 for _ in $(seq 1 20); do
   if curl -fsS http://127.0.0.1:8099/health >/dev/null 2>&1; then
@@ -110,7 +97,7 @@ done
 
 if [ "$healthy" != true ]; then
   echo "Dashboard did not become healthy. Recent log output:" >&2
-  tail -n 30 backend/dashboard.log >&2 || true
+  echo "Check the dashboard user service journal locally" >&2
   exit 1
 fi
 

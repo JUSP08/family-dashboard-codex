@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 import threading
 import time
@@ -14,9 +15,12 @@ from zoneinfo import ZoneInfo
 import websocket
 from config import settings
 
-AUTOMATION_ID = '1794190907915'
-AUTOMATION = 'automation.bethel_middle_school_bus_all_speakers'
-IMAP_ENTRY = '01M6Z1JTBJ8ARXJQT450554PZ1'
+from services.family_email_policy import local_settings
+
+_bus = local_settings().get('bus', {})
+GROUPS = _bus.get('groups', {})
+IMAP_ENTRY = _bus.get('entry_id')
+MAILBOX = _bus.get('mailbox')
 SPEAKER = 'media_player.all_speakers'
 DB_PATH = Path(settings.sqlite_path).with_name('bus_alerts.db')
 LOCAL = ZoneInfo('America/New_York')
@@ -62,9 +66,9 @@ def save_alert(alert, trace=False):
 
 def parse_email(event):
     data = event.get('data', {})
-    if (data.get('entry_id') != IMAP_ENTRY or
+    if (not IMAP_ENTRY or not MAILBOX or not GROUPS or data.get('entry_id') != IMAP_ENTRY or
         str(data.get('sender', '')).lower() != 'support@myfirstview.com' or
-        str(data.get('username', '')).lower() != 'jlindst@gmail.com' or
+        str(data.get('username', '')).lower() != MAILBOX or
         str(data.get('subject', '')).strip() != 'First View: Distance-Based Notification' or
         data.get('initial') is not True):
         return None
@@ -77,7 +81,8 @@ def parse_email(event):
     key = hashlib.sha256(f"{IMAP_ENTRY}|{data.get('uid')}|{data.get('date')}".encode()).hexdigest()[:32]
     # Extract only known first names; never persist the message or stop address.
     text = str(data.get('text', '')).upper()
-    children = [name for name in ('Hannah', 'Tristan') if name.upper() in text]
+    children = [name for _, members in GROUPS.values() for name in members
+                if re.search(r'\b'+re.escape(name.upper())+r'\b', text)]
     return {'key': key, 'received': received, 'email_at': sent, 'children': children,
             'eligible': eligible, 'status': 'pending' if eligible else 'skipped',
             'detail': 'Waiting for announcement outcome.' if eligible else
@@ -85,7 +90,7 @@ def parse_email(event):
             'run_id': None, 'completed_at': None}
 
 
-def parse_trace(trace):
+def parse_trace(trace, automation_id=None):
     event = None
     for steps in trace.get('trace', {}).values():
         for step in steps:
@@ -95,6 +100,8 @@ def parse_trace(trace):
     alert = parse_email(event or {})
     if not alert:
         return None  # Manual tests are not bus arrivals.
+    if automation_id in GROUPS and not any(n in alert['children'] for n in GROUPS[automation_id][1]):
+        return None  # Other school groups also receive the event but must not overwrite its outcome.
     alert['run_id'] = trace.get('run_id')
     alert['completed_at'] = stamp(trace.get('timestamp', {}).get('finish'))
     execution = trace.get('script_execution')
@@ -175,23 +182,25 @@ class Observer:
         raise TimeoutError('Home Assistant monitoring timed out')
 
     def poll(self):
-        summaries = self.command('trace/list', domain='automation', item_id=AUTOMATION_ID)
-        for summary in summaries:
-            run = summary['run_id']
-            if run in self.finished:
-                continue
-            trace = self.command('trace/get', domain='automation', item_id=AUTOMATION_ID, run_id=run)
-            alert = parse_trace(trace)
-            if alert:
-                save_alert(alert, trace=True)
-            if summary.get('state') == 'stopped':
-                self.finished.add(run)
-        self.finished.intersection_update(s['run_id'] for s in summaries)
+        active_runs = set()
+        for automation_id in GROUPS:
+            summaries = self.command('trace/list', domain='automation', item_id=automation_id)
+            for summary in summaries:
+                run = summary['run_id']; key = (automation_id, run); active_runs.add(key)
+                if key in self.finished: continue
+                trace = self.command('trace/get', domain='automation', item_id=automation_id, run_id=run)
+                alert = parse_trace(trace, automation_id)
+                if alert: save_alert(alert, trace=True)
+                if summary.get('state') == 'stopped': self.finished.add(key)
+        self.finished.intersection_update(active_runs)
         states = {s['entity_id']: s for s in self.command('get_states')}
         entries = self.command('config_entries/get')
         warnings = []
-        if states.get(AUTOMATION, {}).get('state') != 'on':
-            warnings.append('Bus announcement automation is disabled or unavailable.')
+        if not GROUPS or not MAILBOX or not IMAP_ENTRY:
+            warnings.append('Bus monitoring settings are incomplete.')
+        for automation_id, (label, children) in GROUPS.items():
+            automation = next((s for s in states.values() if s.get('attributes', {}).get('id') == automation_id), {})
+            if automation.get('state') != 'on': warnings.append(label.title()+' school bus announcement is disabled or unavailable.')
         for entity, label in [(SPEAKER, 'All Speakers'), ('tts.google_translate_en_com', 'Speech provider')]:
             if entity not in states or states[entity].get('state') == 'unavailable' or (entity == SPEAKER and states[entity].get('state') == 'unknown'):
                 warnings.append(label+' is unavailable.')

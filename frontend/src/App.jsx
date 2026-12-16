@@ -1,9 +1,10 @@
 
 
 import { parseCalendarDate, calendarEventDates, eventOccursOnDate } from "./calendarDates";
-import { deduplicateCalendarEvents } from "./calendarDisplay";
+import { compareScheduleEvents, deduplicateCalendarEvents } from "./calendarDisplay";
 import BusAlertPanel from "./BusAlertPanel";
 import MorningBriefingPanel from "./MorningBriefingPanel";
+import { loadMenuMonth, menuMonths } from "./schoolLunch.js";
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import {
   Sun,
@@ -869,7 +870,7 @@ const DashboardView = ({
                 const tomorrow = new Date(currentTime);
                 tomorrow.setDate(tomorrow.getDate() + 1);
                 const label = day.toDateString() === currentTime.toDateString() ? 'Today' : day.toDateString() === tomorrow.toDateString() ? 'Tomorrow' : day.toLocaleDateString('en-US', { weekday: 'long' });
-                const events = calendarEvents.filter(event => eventOccursOnDate(event, day)).sort((a, b) => a.rawDate - b.rawDate);
+                const events = calendarEvents.filter(event => eventOccursOnDate(event, day)).sort(compareScheduleEvents);
                 return <section key={offset} className="agenda-day">
                   <header><div><h2>{label}</h2><p>{day.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}</p></div>
                     <button type="button" onClick={() => openAddModal(day)} aria-label={`Add event on ${day.toDateString()}`} title="Add event"><Plus size={24} /></button>
@@ -887,7 +888,7 @@ const DashboardView = ({
             <div className="week-viewport">
             <div className="week-grid">
               {weekDays.map((date, i) => {
-                const isToday = date.toDateString() === currentTime.toDateString(); const dayOfWeek = date.getDay(); const isWeekend = dayOfWeek === 0 || dayOfWeek === 6; const bgClass = isToday ? "bg-blue-500/10" : isWeekend ? "bg-white/[0.03]" : "bg-transparent"; const evts = calendarEvents.filter((e) => eventOccursOnDate(e, date)).sort((a, b) => a.rawDate - b.rawDate);
+                const isToday = date.toDateString() === currentTime.toDateString(); const dayOfWeek = date.getDay(); const isWeekend = dayOfWeek === 0 || dayOfWeek === 6; const bgClass = isToday ? "bg-blue-500/10" : isWeekend ? "bg-white/[0.03]" : "bg-transparent"; const evts = calendarEvents.filter((e) => eventOccursOnDate(e, date)).sort(compareScheduleEvents);
                 return (
                   <section key={i} className={`week-day ${bgClass}`}>
                     <header className={isToday ? "text-blue-300" : "text-slate-200"}>
@@ -914,7 +915,7 @@ const DashboardView = ({
               <div className="grid grid-cols-7 border-b border-white/10 pb-2 mb-2 text-[10px] uppercase font-bold text-slate-500 text-center tracking-widest">{["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => (<div key={d}>{d}</div>))}</div>
               <div className="grid grid-cols-7 flex-1 auto-rows-[minmax(80px,_1fr)] gap-[1px] bg-white/5 border border-white/5 rounded-xl overflow-hidden">
                 {monthCells.map((date, idx) => {
-                  if (!date) return <div key={idx} className="bg-slate-900/80" />; const isToday = date.toDateString() === currentTime.toDateString(); const dayOfWeek = date.getDay(); const isWeekend = dayOfWeek === 0 || dayOfWeek === 6; let bgClass = "bg-slate-900/40 hover:bg-slate-800/60 transition-colors"; if (isWeekend) bgClass = "bg-slate-900/60"; if (isToday) bgClass = "bg-blue-900/20"; const evts = calendarEvents.filter((e) => eventOccursOnDate(e, date)).sort((a, b) => a.rawDate - b.rawDate);
+                  if (!date) return <div key={idx} className="bg-slate-900/80" />; const isToday = date.toDateString() === currentTime.toDateString(); const dayOfWeek = date.getDay(); const isWeekend = dayOfWeek === 0 || dayOfWeek === 6; let bgClass = "bg-slate-900/40 hover:bg-slate-800/60 transition-colors"; if (isWeekend) bgClass = "bg-slate-900/60"; if (isToday) bgClass = "bg-blue-900/20"; const evts = calendarEvents.filter((e) => eventOccursOnDate(e, date)).sort(compareScheduleEvents);
                   return (
                     <div key={idx} onClick={() => openAddModal(date)} className={`p-1.5 align-top cursor-pointer ${bgClass}`}>
                       <div className="flex justify-between items-center mb-1"><span className={`text-xs font-medium ${isToday ? "text-blue-400" : "text-slate-400"}`}>{date.getDate()}</span></div>
@@ -1836,7 +1837,7 @@ const SCHOOL_LOOKUP = {
   "2605": "BHS – Bethel High School",
 };
 
-const SchoolMenuView = ({ theme, schoolMenu, selectedSchool, setSelectedSchool, currentTime }) => {
+const SchoolMenuView = ({ theme, schoolMenu, failedMonths, loading, retryMenu, selectedSchool, setSelectedSchool, currentTime }) => {
   const getLocalDateKey = (date) => {
     const d = date instanceof Date ? date : new Date(date);
     if (Number.isNaN(d.getTime())) return "";
@@ -1910,6 +1911,14 @@ const SchoolMenuView = ({ theme, schoolMenu, selectedSchool, setSelectedSchool, 
             </div>
           </div>
         </header>
+        {failedMonths.length > 0 && (
+          <div role="alert" className="mb-3 text-amber-300">
+            Couldn't load lunch menus for {failedMonths.map(key =>
+              new Date(key + "-01T12:00:00").toLocaleDateString("en-US", { month: "long", year: "numeric" })
+            ).join(" and ")}. We'll try again in 15 minutes.{" "}
+            <button type="button" className="underline font-bold" onClick={retryMenu}>Retry now</button>
+          </div>
+        )}
 
         <div className={`${theme.cardBg} rounded-[2rem] p-6 flex-1 overflow-y-auto custom-scrollbar`}>
           {/* Increased Day Headers (xs -> sm) */}
@@ -1956,7 +1965,9 @@ const SchoolMenuView = ({ theme, schoolMenu, selectedSchool, setSelectedSchool, 
                           </ul>
                         ) : (
                           // Increased 'No menu' text (xs -> sm)
-                          <p className="text-sm text-slate-600 italic">No lunch items</p>
+                          <p className="text-sm text-slate-400 italic">
+                            {loading ? "Loading lunch..." : failedMonths.includes(day.key.slice(0, 7)) ? "Menu unavailable" : "No lunch listed"}
+                          </p>
                         )}
                       </div>
                     );
@@ -3945,7 +3956,7 @@ function FamilyDashboard() {
   const [calendarRefreshTick, setCalendarRefreshTick] = useState(0);
   const [weather, setWeather] = useState(null);
   const [selectedSchool, setSelectedSchool] = useState("2607"); // Default to JES
-  const [schoolMenu, setSchoolMenu] = useState([]);
+  const [menuState, setMenuState] = useState({});
 
   const [themePhase, setThemePhase] = useState(getDayPhase());
   useEffect(() => { const i = setInterval(() => setThemePhase(getDayPhase()), 60000); return () => clearInterval(i); }, []);
@@ -4120,111 +4131,34 @@ function FamilyDashboard() {
 
   // Weather & Menu Fetch (Standard)
   useEffect(() => { const fetchWeather = async () => { try { const url = `https://api.open-meteo.com/v1/forecast?latitude=41.3712&longitude=-73.414&current_weather=true&hourly=temperature_2m,precipitation_probability,relative_humidity_2m,wind_speed_10m,weathercode&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weathercode&temperature_unit=fahrenheit&timezone=America%2FNew_York`; const res = await fetch(url); const data = await res.json(); if (!data.current_weather) return; const daily = data.daily.time.map((iso, i) => ({ date: fromLocalDateString(iso), high: data.daily.temperature_2m_max[i], low: data.daily.temperature_2m_min[i], code: data.daily.weathercode[i], })).slice(0, 7); setWeather({ current: { temperature: data.current_weather.temperature, code: data.current_weather.weathercode }, daily, unit: "F" }); } catch (e) { console.warn("Weather update failed", e); } }; fetchWeather(); }, []);
+  const [menuRetry, setMenuRetry] = useState(0);
+  const menuDay = currentTime.toDateString();
+  const menuKey = selectedSchool + "/" + menuDay;
+  const retryMenu = () => setMenuRetry(n => n + 1);
   useEffect(() => {
-    const fetchMenu = async () => {
-      const isShownOnMenu = (value) => value === 1 || value === true || value === "1" || value === "true";
-
-      const cleanMenuName = (value) => {
-        if (!value) return "";
-        const textarea = document.createElement("textarea");
-        textarea.innerHTML = String(value);
-        return textarea.value.replace(/\s+/g, " ").trim();
-      };
-
-      const getMenuItemName = (item) => cleanMenuName(
-        item?.componentEnglishName ||
-        item?.ComponentEnglishName ||
-        item?.englishAlternateName ||
-        item?.EnglishAlternateName ||
-        item?.name ||
-        item?.componentName ||
-        item?.ComponentName ||
-        ""
-      );
-
-      const uniqueItems = (items) => Array.from(new Set((items || []).map(cleanMenuName).filter(Boolean)));
-
-      const extractItemsFromXml = (xmlText) => {
-        if (!xmlText || typeof DOMParser === "undefined") return [];
-        try {
-          const doc = new DOMParser().parseFromString(xmlText, "text/xml");
-          return Array.from(doc.querySelectorAll("Details, Items"))
-            .filter((node) => {
-              const show = node.getAttribute("IsShowOnMenu") || node.querySelector("IsShowOnMenu")?.textContent;
-              return isShownOnMenu(show);
-            })
-            .map((node) => {
-              const attrName =
-                node.getAttribute("ComponentEnglishName") ||
-                node.getAttribute("EnglishAlternateName") ||
-                node.getAttribute("ComponentName");
-              const childName =
-                node.querySelector("ComponentEnglishName")?.textContent ||
-                node.querySelector("EnglishAlternateName")?.textContent ||
-                node.querySelector("ComponentName")?.textContent;
-              return cleanMenuName(attrName || childName || "");
-            })
-            .filter(Boolean);
-        } catch (err) {
-          console.warn("Lunch XML parse failed:", err);
-          return [];
-        }
-      };
-
-      try {
-        const year = currentTime.getFullYear();
-        const monthNumber = currentTime.getMonth() + 1;
-        const month = String(monthNumber).padStart(2, "0");
-        const lastDay = new Date(year, monthNumber, 0).getDate();
-        const url = `https://apiservicelocatorstenant.fdmealplanner.com/api/v1/data-locator-webapi/3/meals?menuId=0&accountId=651&locationId=${selectedSchool}&mealPeriodId=2&tenantId=3&monthId=${monthNumber}&startDate=${year}/${month}/01&endDate=${year}/${month}/${lastDay}&timeOffset=480`;
-
-        const res = await fetch(url);
-        const raw = await res.json();
-        const rows = Array.isArray(raw?.result) ? raw.result : [];
-
-        const normalized = rows
-          .map((row) => {
-            const dateStr = row.strMenuForDate || row.menuForDate || row.date;
-            if (!dateStr) return null;
-
-            const dateKey = String(dateStr).slice(0, 10);
-            const recipeRows = [
-              ...(Array.isArray(row.menuRecipiesData) ? row.menuRecipiesData : []),
-              ...(Array.isArray(row.menuRecipesData) ? row.menuRecipesData : []),
-            ];
-
-            let items = recipeRows
-              .filter((item) => isShownOnMenu(item?.isShowOnMenu ?? item?.IsShowOnMenu))
-              .sort((a, b) => Number(a.sequenceNumber || a.SequenceNumber || 0) - Number(b.sequenceNumber || b.SequenceNumber || 0))
-              .map(getMenuItemName);
-
-            if (items.length === 0) {
-              items = extractItemsFromXml(row.xmlMenuRecipes || row.allMenuRecipesXML);
-            }
-
-            return {
-              date: fromLocalDateString(dateKey),
-              items: uniqueItems(items),
-            };
-          })
-          .filter(Boolean);
-
-        console.log("Lunch menu parsed", {
-          selectedSchool,
-          rows: rows.length,
-          daysWithItems: normalized.filter((d) => d.items.length > 0).length,
-          firstDay: normalized[0],
-        });
-
-        setSchoolMenu(normalized);
-      } catch (err) {
-        console.warn("Lunch menu fetch/parse failed:", err);
-        setSchoolMenu([]);
-      }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 25000);
+    let active = true;
+    let retryTimer;
+    const months = menuMonths(new Date(menuDay));
+    setMenuState({ key: menuKey, items: [], failed: [], loading: true });
+    Promise.allSettled(months.map(month =>
+      loadMenuMonth(month, selectedSchool, controller.signal)
+    )).then(results => {
+      if (!active) return;
+      clearTimeout(timeout);
+      const failed = months.filter((_, i) => results[i].status === "rejected");
+      const items = results.flatMap(r => r.status === "fulfilled" ? r.value : []);
+      setMenuState({ key: menuKey, items, failed, loading: false });
+      if (failed.length) retryTimer = setTimeout(retryMenu, 15 * 60 * 1000);
+    });
+    return () => {
+      active = false;
+      clearTimeout(timeout);
+      clearTimeout(retryTimer);
+      controller.abort();
     };
-
-    fetchMenu();
-  }, [selectedSchool, currentTime.getFullYear(), currentTime.getMonth()]);
+  }, [menuDay, menuKey, selectedSchool, menuRetry]);
 
   const toggleTask = (childId, taskId) => { const key = `${todayKey}-${childId}-${taskId}`; setCompletedTasks((prev) => { const c = { ...prev }; if (c[key]) delete c[key]; else c[key] = Date.now(); return c; }); };
   const getProgress = (childId, category) => { const tasks = dailyCoachTasks.filter((t) => { if (category && t.category !== category) return false; return t.assignees.includes("all") || t.assignees.includes(childId); }); let completed = 0; tasks.forEach((t) => { if (completedTasks[`${todayKey}-${childId}-${t.id}`]) completed++; }); return { completed, total: tasks.length }; };
@@ -4510,7 +4444,10 @@ function FamilyDashboard() {
           {view === "schoolmenu" && (
             <SchoolMenuView
               theme={theme}
-              schoolMenu={schoolMenu}
+              schoolMenu={menuState.key === menuKey ? menuState.items : []}
+              failedMonths={menuState.key === menuKey ? menuState.failed : []}
+              loading={menuState.key !== menuKey || menuState.loading}
+              retryMenu={retryMenu}
               selectedSchool={selectedSchool}
               setSelectedSchool={setSelectedSchool}
               currentTime={currentTime}

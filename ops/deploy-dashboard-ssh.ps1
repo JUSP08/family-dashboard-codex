@@ -27,11 +27,8 @@ $remoteCommand = @"
 set -Eeuo pipefail
 cd $RemotePath
 echo "Connected to `$(hostname)."
-echo "Updating source from GitHub..."
-git pull --ff-only origin main
-chmod +x ops/update-dashboard.sh
 echo "Building and deploying the dashboard..."
-./ops/update-dashboard.sh
+bash ops/update-dashboard.sh
 "@
 
 Write-Host "Connecting to $target..." -ForegroundColor Cyan
