@@ -21,10 +21,60 @@ export const rooms = [
   ] },
 ];
 
-export function boardFor(gigs, today) {
-  const key = gig => gig.title.trim().toLowerCase();
-  const occupied = new Set(gigs.filter(g => !g.completed || g.finishedDay === today).map(key));
-  return rooms.map(room => ({ ...room, jobs: room.jobs.filter(g => !occupied.has(key(g))) }));
+const settingsId = "house-job-rules";
+export const periods = { day: "Daily", week: "Weekly", month: "Monthly" };
+
+export function ruleFor(job, templates = []) {
+  const rule = templates.find(t => t.id === settingsId)?.rules?.[job.title];
+  return rule ?? {
+    amount: job.compensationAmount,
+    limit: job.title === "Fold a basket" ? 3 : 1,
+    period: "day",
+  };
+}
+
+export function updateRules(templates, changes) {
+  const rules = { ...templates.find(t => t.id === settingsId)?.rules };
+  for (const [title, values] of Object.entries(changes)) {
+    const amount = Number(values.amount);
+    const limit = Number(values.limit);
+    if (!/^\d+(\.\d{1,2})?$/.test(String(values.amount)) || !Number.isSafeInteger(Math.round(amount * 100)) ||
+        !/^\d+$/.test(String(values.limit)) || !Number.isSafeInteger(limit) ||
+        !Object.hasOwn(periods, values.period)) {
+      throw new Error("Use dollars and cents for pay and a whole number for claims.");
+    }
+    rules[title] = { amount, limit, period: values.period };
+  }
+  return [...templates.filter(t => t.id !== settingsId), { id: settingsId, title: "House job rules", rules }];
+}
+
+function startDay(today, period) {
+  if (period === "month") return today.slice(0, 7) + "-01";
+  if (period !== "week") return today;
+  // Date keys already represent local days. Use UTC arithmetic to avoid DST shifts.
+  const date = new Date(today + "T00:00:00Z");
+  date.setUTCDate(date.getUTCDate() - (date.getUTCDay() + 6) % 7);
+  return date.toISOString().slice(0, 10);
+}
+
+export function boardFor(gigs, today, templates = []) {
+  return rooms.map(room => ({ ...room, jobs: room.jobs.flatMap(job => {
+    const rule = ruleFor(job, templates);
+    const start = startDay(today, rule.period);
+    const used = gigs.filter(g => (g.houseTitle || g.title).trim().toLowerCase() === job.title.toLowerCase()
+      && (!g.completed || (g.finishedDay >= start && g.finishedDay <= today))).length;
+    const remaining = rule.limit - used;
+    return remaining > 0 ? [{ ...job, compensationAmount: rule.amount, remaining, period: rule.period }] : [];
+  }) }));
+}
+
+export function releaseGig(gigs, id) {
+  return gigs.flatMap(g => {
+    if (g.id !== id || g.completed) return [g];
+    // Let the board recreate this slot with the latest price and limit.
+    if (g.houseTitle || (g.source === "idea_bank" && rooms.some(r => r.jobs.some(j => j.title === g.title)))) return [];
+    return [{ ...g, checked: [], claimedBy: null }];
+  });
 }
 
 export function stepsFor(gig) {

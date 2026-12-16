@@ -1,5 +1,6 @@
-import { stepsFor, readyForReview } from "./houseGigs.mjs";
+import { releaseGig, stepsFor, readyForReview } from "./houseGigs.mjs";
 import HouseBoard from "./HouseBoard.jsx";
+import HouseSettings from "./HouseSettings.jsx";
 
 import { parseCalendarDate, calendarEventDates, eventOccursOnDate } from "./calendarDates";
 import { compareScheduleEvents, deduplicateCalendarEvents } from "./calendarDisplay";
@@ -1390,7 +1391,7 @@ const CoachView = ({
   );
 };
 // Household jobs and parent review
-const GigsView = ({ theme, gigs, setGigs, childrenData = [], wallet, setWallet, gigRequests = [], setGigRequests }) => {
+const GigsView = ({ theme, gigTemplates, gigs, setGigs, childrenData = [], wallet, setWallet, gigRequests = [], setGigRequests }) => {
   const kids = (childrenData || []).filter(c => c.role === "child");
   const [selectedChildId, setSelectedChildId] = useState(() => kids[0]?.id || "");
   const [panel, setActivePanel] = useState(null);
@@ -1438,7 +1439,7 @@ const GigsView = ({ theme, gigs, setGigs, childrenData = [], wallet, setWallet, 
           ...prev,
           [gig.claimedBy]: {
             ...current,
-            money: gig.compensationType === 'money' ? Number(current.money || 0) + amount : current.money,
+            money: gig.compensationType === 'money' ? Math.round((Number(current.money || 0) + amount) * 100) / 100 : current.money,
             time: gig.compensationType !== 'money' ? current.time + amount : current.time
           }
         };
@@ -1493,7 +1494,7 @@ const GigsView = ({ theme, gigs, setGigs, childrenData = [], wallet, setWallet, 
   };
   const unclaimGig = (gigId) => {
     if (window.confirm("Put this gig back so someone else can choose it?")) {
-      setGigs((prev) => prev.map((g) => (g.id === gigId ? { ...g, checked: [], claimedBy: null, completed: false } : g)));
+      setGigs(prev => releaseGig(prev, gigId));
       setActivePanel("find");
     }
   };
@@ -1539,10 +1540,11 @@ const GigsView = ({ theme, gigs, setGigs, childrenData = [], wallet, setWallet, 
     ]);
   };
 
-  const acceptIdea = (idea, childId) => {
+  const acceptIdea = ({ remaining, period, ...idea }, childId) => {
     setGigs(prev => [
       {
         ...idea,
+        houseTitle: idea.title,
         id: `gig-idea-${Date.now()}-${childId}`,
         claimedBy: childId,
         completed: false,
@@ -1727,7 +1729,7 @@ const GigsView = ({ theme, gigs, setGigs, childrenData = [], wallet, setWallet, 
           )}
 
           {activePanel === "find" && (
-            <HouseBoard gigs={gigs} today={getLocalDateKey()} activeGig={activeGig}
+            <HouseBoard templates={gigTemplates} gigs={gigs} today={getLocalDateKey()} activeGig={activeGig}
               resume={() => setActivePanel("mine")} child={selectedChild}
               claim={job => job.id ? claimGig(job.id) : acceptIdea(job, selectedChildId)} />
           )}
@@ -2180,7 +2182,7 @@ const SuggestionBoxView = ({ theme, childrenData = [], householdSuggestions = []
 
 const SettingsView = ({
   gigs, setGigs,
-  gigTemplates, setGigTemplates,
+  ruleStatus, saveRules, gigTemplates, setGigTemplates,
   calendarSources, setCalendarSources,
   masterTasks, setMasterTasks,
   calendarFilters, setCalendarFilters,
@@ -2425,7 +2427,7 @@ const SettingsView = ({
   };
   const handleChange = (field, value) => setForm((prev) => ({ ...prev, [field]: value }));
   const resetForm = () => { setForm(emptyForm); setEditingId(null); };
-  const upsertTemplateFromPayload = (payload) => { setGigTemplates((prev) => { const idx = prev.findIndex((t) => t.title.toLowerCase() === payload.title.toLowerCase()); const base = { id: idx >= 0 ? prev[idx].id : `tpl-${Date.now()}`, ...payload }; if (idx >= 0) { const copy = [...prev]; copy[idx] = { ...copy[idx], ...base }; return copy; } return [...prev, base]; }); };
+  const upsertTemplateFromPayload = (payload) => { setGigTemplates((prev) => { const idx = prev.findIndex((t) => !t.rules && t.title.toLowerCase() === payload.title.toLowerCase()); const base = { id: idx >= 0 ? prev[idx].id : `tpl-${Date.now()}`, ...payload }; if (idx >= 0) { const copy = [...prev]; copy[idx] = { ...copy[idx], ...base }; return copy; } return [...prev, base]; }); };
   const handleSubmit = (e) => { e.preventDefault(); if (!form.title.trim()) return; const payload = { title: form.title.trim(), description: form.description.trim(), successCriteria: form.successCriteria.trim(), expectedMinutes: form.expectedMinutes === "" ? "" : Number(form.expectedMinutes) || 0, compensationType: form.compensationType, compensationAmount: form.compensationAmount === "" ? "" : Number(form.compensationAmount) || 0, icon: form.icon || "🧹" }; if (editingId) { setGigs((prev) => prev.map((g) => (g.id === editingId ? { ...g, ...payload } : g))); } else { setGigs((prev) => [...prev, { id: `gig-${Date.now()}`, ...payload, claimedBy: null, completed: false }]); } upsertTemplateFromPayload(payload); resetForm(); };
 
   // DUPLICATE GIG
@@ -2450,7 +2452,7 @@ const SettingsView = ({
     if (window.confirm(`Repost "${gig.title}" to the Open board?`)) {
       const newGig = {
         ...gig,
-        checked: [], finishedDay: null, finishedAt: null,
+        houseTitle: null, source: "repost", checked: [], finishedDay: null, finishedAt: null,
         id: `gig-${Date.now()}`, // New ID for the new instance
         claimedBy: null,         // Reset claim
         completed: false         // Reset status
@@ -2620,6 +2622,7 @@ const SettingsView = ({
         </div>
       )}
 
+      {isAdmin && <HouseSettings templates={gigTemplates} save={saveRules} status={ruleStatus} />}
       {isAdmin && (
         <section className="rounded-[2rem] border border-amber-300/20 bg-slate-950/65 p-5 shadow-xl backdrop-blur-xl">
           <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
@@ -3756,6 +3759,13 @@ function FamilyDashboard() {
     } catch (e) { return []; }
   });
 
+  const [ruleStatus, setRuleStatus] = useState("");
+  const pendingRules = useRef(null);
+  const saveRules = next => {
+    pendingRules.current = next;
+    setRuleStatus("Saving…");
+    setGigTemplates(next);
+  };
   const [gigRequests, setGigRequests] = useState(() => {
     try {
       const saved = localStorage.getItem("familyGigRequests");
@@ -4061,6 +4071,12 @@ function FamilyDashboard() {
 
     if (serverSaveTimerRef.current) clearTimeout(serverSaveTimerRef.current);
     serverSaveTimerRef.current = setTimeout(() => {
+      const reportRules = message => {
+        if (pendingRules.current === gigTemplates) {
+          setRuleStatus(message);
+          pendingRules.current = null;
+        }
+      };
       fetch("/api/state", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -4073,12 +4089,15 @@ function FamilyDashboard() {
           return;
         }
         if (response.status === 401) {
+          reportRules("Unlock Admin again to retry.");
           alert("Admin access expired before the configuration was saved. Please unlock Admin and try again.");
           return;
         }
         if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+        reportRules("Saved to the dashboard.");
         if (Number.isInteger(data.state?._revision)) serverRevisionRef.current = data.state._revision;
       }).catch((e) => {
+        reportRules("Save failed. Check your connection and retry.");
         console.warn("Family Dashboard: failed to save server state.", e);
       }).finally(() => {
         serverSaveTimerRef.current = null;
@@ -4344,6 +4363,7 @@ function FamilyDashboard() {
           {/* 3. GIGS */}
           {view === "gigs" && (
             <GigsView
+              gigTemplates={gigTemplates}
               theme={theme}
               gigs={gigs}
               setGigs={setGigs}
@@ -4385,6 +4405,7 @@ function FamilyDashboard() {
               gigs={gigs}
               setGigs={setGigs}
               gigTemplates={gigTemplates}
+              ruleStatus={ruleStatus} saveRules={saveRules}
               setGigTemplates={setGigTemplates}
 
               // 4. Calendars
