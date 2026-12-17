@@ -1,6 +1,6 @@
 # School email reminders
 
-Current deployment (2026-11-10): Hermes owns scanning, OpenRouter interpretation, and restricted calendar/reminder updates under explicit user approval. See [HERMES_SCHOOL_EMAIL.md](HERMES_SCHOOL_EMAIL.md). The dashboard scanner is disabled with SCHOOL_EMAIL_OWNER=hermes. The description below documents the retained local fallback only.
+See [current school email ownership](CODEX_SCHOOL_EMAIL.md). Historical deployment (2026-11-10): Hermes owns scanning, OpenRouter interpretation, and restricted calendar/reminder updates under explicit user approval. See [HERMES_SCHOOL_EMAIL.md](HERMES_SCHOOL_EMAIL.md). The dashboard scanner is disabled with SCHOOL_EMAIL_OWNER=hermes. The description below documents the retained local fallback only.
 
 Server-only extraction for the existing weekday 07:30 America/New_York briefing. No AI provider or third-party summarizer receives email text. The prior external summarization prototype was replaced at the user's request.
 

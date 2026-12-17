@@ -1,0 +1,14 @@
+[Unit]
+Description=Family dashboard school mail scan (Codex)
+After=network-online.target
+ConditionPathExists=%h/family-dashboard-codex/backend/.env
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/family-dashboard-codex/backend
+ExecStart=%h/family-dashboard-codex/backend/.venv/bin/python ../ops/codex-school-job.py --apply
+TimeoutStartSec=10min
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin

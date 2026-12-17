@@ -45,5 +45,7 @@ which steps succeeded and what remains pending.
 
 ## Household operations
 
-Keep Hermes as the only school calendar writer. Preserve manual calendar edits,
+Keep the Ubuntu ChatGPT-authenticated Codex school worker as the only school
+calendar writer after cutover. Never run the legacy scheduler alongside it.
+Preserve manual calendar edits,
 bus priority and once-daily briefing delivery. Never test by sending real alerts.

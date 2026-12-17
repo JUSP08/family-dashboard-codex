@@ -1,4 +1,6 @@
-# Hermes school-email ownership
+# Legacy Hermes school-email ownership
+
+For the current Ubuntu worker and handoff see [School email ownership](CODEX_SCHOOL_EMAIL.md). This document describes the legacy path.
 
 The user approved OpenRouter interpretation of selected school, ParentSquare, and sportsYou email text and automatic family-calendar/reminder updates on 2026-11-10. Home layout, bus announcements, and 07:30 weekday briefing routing remain unchanged.
 

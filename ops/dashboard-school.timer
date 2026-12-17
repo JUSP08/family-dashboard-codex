@@ -1,0 +1,11 @@
+[Unit]
+Description=Check school notices every fifteen minutes
+
+[Timer]
+OnCalendar=*:0/15
+AccuracySec=5s
+Persistent=true
+Unit=dashboard-school.service
+
+[Install]
+WantedBy=timers.target

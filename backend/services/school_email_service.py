@@ -23,6 +23,10 @@ PRIVATE_SUBJECT = re.compile(
     r'password|verification code|security code|account (?:information|access|change|created)|'
     r'form response confirmation|grades? and attendance|progress report|student balance', re.I)
 
+SENSITIVE_BODY = re.compile(
+    r'\b(?:password|passcode|access (?:id|code|key)|verification code|security code|'
+    r'one.time (?:code|pin)|login code|activation code|student id|api key|'
+    r'grades? and attendance|progress report|student balance)\b', re.I)
 _started = False
 
 
@@ -55,7 +59,7 @@ def read_mail():
                 msg = email.message_from_bytes(part[1], policy=policy.default)
                 domain = parseaddr(str(msg.get('From', '')))[1].rsplit('@', 1)[-1].lower()
                 subject = str(msg.get('Subject', ''))
-                if domain not in DOMAINS or PRIVATE.search(subject) or PRIVATE_SUBJECT.search(subject): continue
+                if domain not in DOMAINS or PRIVATE.search(subject) or PRIVATE_SUBJECT.search(subject) or SENSITIVE_BODY.search(subject): continue
                 body = msg.get_body(preferencelist=('plain','html'))
                 review_required=body is None or len(part[1])>=200000
                 content=body.get_content() if body else '[Email body unavailable; review source email.]'
@@ -67,7 +71,7 @@ def read_mail():
                 review_required=review_required or len(text)>14000
                 # Remove private digest sections before extracting reminders.
                 sections = re.split(r'(?m)(?=^\s*\d+\.\s)', text)
-                text = '\n'.join(s for s in sections if not PRIVATE.search(s))
+                text = '\n'.join(s for s in sections if not PRIVATE.search(s) and not SENSITIVE_BODY.search(s))
                 if not text or PRIVATE.search(text): continue
                 try: sent = parsedate_to_datetime(str(msg['Date'])).astimezone(LOCAL).isoformat()
                 except (ValueError, TypeError): continue
@@ -169,7 +173,7 @@ def get_school_email(day):
 
 def start_school_email_worker():
     global _started
-    if _started or os.getenv('SCHOOL_EMAIL_OWNER')=='hermes' or not (HOME/'credentials.json').exists(): return
+    if _started or os.getenv('SCHOOL_EMAIL_OWNER','local')!='local' or not (HOME/'credentials.json').exists(): return
     _started = True
     def loop():
         while True:
