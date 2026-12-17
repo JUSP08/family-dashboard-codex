@@ -14,7 +14,7 @@ DUE = re.compile(r'\b(due(?! to )|deadline|RSVP|assessment|quiz|test|exam|homewo
                  r'worksheet|permission slip|submit|turn in|register by|sign up by|return by|pay by|complete by|forms? by)\b', re.I)
 CLOSED = re.compile(r'\b(no school|schools? (?:is |are )?closed|no classes|no students|'
                     r'(?:winter|spring|holiday|thanksgiving|february|april) (?:break|recess|vacation))\b', re.I)
-ACTION = re.compile(r'\b(bring|wear|pack|pickup|pick up|drill|delayed|delay|early dismissal|'
+ACTION = re.compile(r'\b(bring|wear|dress|pack|pickup|pick up|drill|delayed|delay|early dismissal|'
                     r'half day|no late bus|cancelled|canceled|rescheduled|concert|match|meet|'
                     r'game|practice|rehearsal|field trip|assembly|performance|competition)\b', re.I)
 
@@ -90,6 +90,17 @@ def school_lines(events, mail, day, profile):
             except (TypeError,ValueError):
                 continue
             group = level(row,profile)
+            # Imported school calendars list separate concert sessions for each grade.
+            session = re.match(r'^(?:GR|Grades?)\.?\s+(\d{1,2}(?:\s*(?:&|and|,)\s*\d{1,2})*)\s+.*concert\b',title,re.I)
+            if session and group==2 and 'JES Calendar' in row.get('sources',[]):
+                enrolled = [c for c in profile.get('children',[]) if c.get('school')=='Johnson Elementary']
+                grades = set(re.findall(r'\d+',session[1]))
+                matching = [c['name'] for c in enrolled if str(c.get('grade')) in grades]
+                if enrolled and not matching:
+                    continue
+                if matching:
+                    row['children']=matching
+                    row['title']='Johnson School '+title[session.end(1):].strip()
             if group == 3 and not (is_mail or row.get('schoolTask') or re.search(
                     r'\b(schools?|district|BPS)\b',title+' '+' '.join(row.get('sources',[])),re.I)):
                 continue

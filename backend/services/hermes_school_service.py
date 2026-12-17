@@ -6,7 +6,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 from config import settings, BACKEND_ROOT
 from dotenv import dotenv_values
-from services import codex_school
+from services import codex_school, school_notice_rules as rules
 from services import family_email_policy as family
 from services import school_email_service as mail
 from services.state_service import get_full_state,save_full_state,StateConflictError
@@ -150,6 +150,7 @@ def validate(raw,messages,today):
             for value in (start,end):
                 if value:assert re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d',value)
             assert not end or start and end>start
+            assert not rules.logistics_as_start(title,start,evidence)
             optional=bool(re.search(r'club|registration|interest survey|optional',title,re.I))
             if source['source']!='sportsyou.com':optional=optional or bool(re.search(r'preseason|tryout|open gym',title,re.I))
             if family.profile():
@@ -167,7 +168,7 @@ def validate(raw,messages,today):
     return accepted,rejected
 
 def interpret(messages,today,owner='hermes'):
-    fingerprint=digest([owner,'family-policy-v1',family.profile(),today.isoformat(),messages])
+    fingerprint=digest([owner,'family-policy-v2',family.profile(),today.isoformat(),messages])
     cache_path=HOME/(owner+'-extraction.json')
     try:
         cached=json.loads(cache_path.read_text())
@@ -192,6 +193,17 @@ EVENTS: concrete school-wide events, closures, early dismissal, and actual team 
             raise RuntimeError('Missing school profile')
         instructions+="\n"+family.local_settings().get('school_instructions','')
         instructions+="\nUse confirmed, general_interest or optional for classification. Include children only from this list and only with explicit evidence. "+json.dumps(context)
+        instructions+="""
+Read every section including homework, midterms, application deadlines and early dismissals.
+Treat explicit classroom assignments as confirmed reminders for the matching child and grade.
+State subject, pages, return instructions and due date. Separate distinct tasks from the same digest.
+List every exam day individually. Unconfirmed applications are optional deadlines.
+Use the newest explicit update for the same occurrence. One event per school and occasion,
+not a second copy for a recap, kickoff or different spelling. Keep separate grade sessions.
+For a match, use the actual competition time. Label setup, weigh-in, arrival, travel and doors
+in the title or as preparation reminders, never as the match or performance start.
+Split varsity practice from JV or other schedules. Preserve approximation, never invent
+a precise start from "around" or "after". Hold ambiguous overnight spans for review."""
         result=codex_school.extract(instructions,messages,today)
     else:
         instructions+=family.instructions()
@@ -227,6 +239,7 @@ def unresolved_calendar_reviews(reviews,resolutions,existing):
 
 def same_event(a,b):
     if a.get('date')!=b.get('date'):return False
+    if rules.distinct_sessions(a,b):return False
     if similar(a.get('title',''),b.get('title','')):return True
     left=set(normalized(a.get('title','')).split());right=set(normalized(b.get('title','')).split())
     ages=lambda tokens:{t for t in tokens if re.fullmatch(r'u\d+',t)}
@@ -272,10 +285,23 @@ def reconcile(existing,items,external=()):
         if item['kind']!='event':continue
         if datetime.fromisoformat(item['date']).weekday()>=5 and re.search(r'no school|school.*closed',item['title'],re.I):continue
         title=('CANCELED — ' if item['cancelled'] else '')+item['title']
+        if any(e.get('sourceKind') in ('verified-school-task','reviewed-school-event')
+               and e.get('date')==item['date'] and e.get('schoolSource')==item.get('source_id')
+               and item.get('source_id') for e in events):
+            review.append({'reason':'Source already has a reviewed entry for this date','item':item})
+            continue
+        covered=[e for e in events+list(external) if rules.same_notice(e,item)]
+        if covered and not item.get('cancelled'):
+            # Prefer an existing timed session over an all-day recap. Do not rewrite protected rows.
+            if any(e.get('startTime') or not item.get('startTime') for e in covered):
+                continue
+            if not any(untouched_owned(e) for e in covered):
+                review.append({'reason':'Review timing against existing school notice','item':item})
+                continue
         protected=[e for e in events if not untouched_owned(e) and same_event(e,{**item,'title':title})]
         if protected:
             review.append({'reason':'Existing manual or edited event preserved; possible overlap needs review','item':item});continue
-        same=[e for e in events if duplicate_occurrence(e,{**item,'title':title}) or
+        same=[e for e in events if rules.same_notice(e,item) or duplicate_occurrence(e,{**item,'title':title}) or
               (e.get('hermesOwner')=='school-email' and e.get('hermesReceived','')!=item['source_received'] and same_event(e,{**item,'title':title}))]
         if any(same_event(e,{**item,'title':title}) for e in external):
             if item['cancelled'] or not any(duplicate_occurrence(e,{**item,'title':title}) for e in external):review.append({'reason':'Possible connected-calendar overlap; review differing details','item':item})
@@ -378,6 +404,17 @@ def run(apply=False,owner='hermes'):
             if override:outcome.update(override)
         resolve_related_moves(messages,state['items'],state.get('outcomes',{}))
         state['items']=suppress_ambiguous_moves(state['items'],state.get('outcomes',{}))
+        if owner=='codex':
+            exclusions=set(state.get('reviewed_exclusions',[]))
+            state['items']=[i for i in state['items'] if digest([i['source_id'],i['date'],i['kind'],i['title'],i.get('startTime','')]) not in exclusions]
+            # A reviewed digest can still contain a verifiable, independent homework deadline.
+            profile=family.profile()
+            for message in messages:
+                if family.outcome_override(message['id']):continue
+                for task in rules.workbook(message,profile,today):
+                    accepted,_=validate({'items':[task]},[message],today)
+                    if accepted and not any(rules.workbook_key(i)==rules.workbook_key(task) for i in state['items']):
+                        state['items'].extend(accepted)
         snapshot=get_full_state()
         external=external_events(snapshot,today)
         existing=snapshot.get('customEvents',[])
@@ -408,13 +445,16 @@ def run(apply=False,owner='hermes'):
         day=today+timedelta(days=1 if now.hour>=12 else 0)
         while day.weekday()>=5:day+=timedelta(days=1)
         reminders=[];speech_candidates=[];seen=set()
+        tasks={rules.workbook_key(e) for e in events if e.get('sourceKind')=='verified-school-task'}-{None}
         for item in sorted(state['items'],key=lambda i:i['source_received'],reverse=True):
             if family.profile() and not item.get('classification'):continue
             if item.get('ongoing'):
                 if item.get('expires','')<day.isoformat():continue
                 item={**item,'date':day.isoformat()}
             if item['kind']!='reminder' or not day.isoformat()<=item['date']<=(day+timedelta(days=20)).isoformat():continue
-            key=(normalized(item['title']),item['date'])
+            homework=rules.workbook_key(item)
+            if homework in tasks:continue
+            key=homework or (normalized(item['title']),item['date'])
             if key in seen:continue
             seen.add(key)
             row={**item,'text':item['title']+' — '+item['date']+'.'}

@@ -13,3 +13,9 @@ The model proposes JSON. The Python worker verifies sources, evidence and family
 5. To roll back, disable the timer, let any active job finish and acquire the lock. Set the owner back to hermes and resume only the paused school cron job. Keep the current shared state and newer manual edits. Verify the next feed and update the health monitor. Never restore an old database over newer activity.
 
 The earlier comparison trials were read-only and cannot publish. Their findings after the ownership change do not measure Hermes.
+
+## Reviewed calendar corrections
+
+Preserve reviewed dashboard entries and manual overrides. The school worker checks saved exclusions by source, date, kind, title and start before replaying cached proposals. Prefer a timed school session to an all-day recap. Do not merge conflicting times, different schools, separate grades or preparation tasks solely on a shared label.
+
+Codex distinguishes travel, setup and arrival from a competition or performance start. The validator holds apparent logistics times for review. A clear homeroom math workbook instruction can survive an unrelated review flag when the child, consecutive pages, return date and weekday agree. Verified calendar tasks take precedence over matching feed reminders. Private sections stay excluded except for narrowly recognized public schedule headings. Keep team access codes out of inference.

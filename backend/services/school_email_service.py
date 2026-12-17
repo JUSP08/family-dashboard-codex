@@ -25,6 +25,8 @@ PRIVATE_SUBJECT = re.compile(
 
 SENSITIVE_BODY = re.compile(
     r'\b(?:password|passcode|access (?:id|code|key)|verification code|security code|'
+    r'(?:impact|team|join|class|invite|entry|testing|registration) code|'
+    r'(?:code|pin|token)\s*(?:is\s+|[:=]\s*|\s+)(?=[a-z0-9-]*\d)[a-z0-9-]{4,}|'
     r'one.time (?:code|pin)|login code|activation code|student id|api key|'
     r'grades? and attendance|progress report|student balance)\b', re.I)
 _started = False
@@ -35,6 +37,23 @@ def clean_text(text):
     text = re.sub(r'https?://\S+', '[link]', text)
     text = re.sub(r'\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b', '[email]', text)
     return re.sub(r'[ \t]+', ' ', text).strip()
+
+
+def filtered_sections(text):
+    # Recover only standalone public schedule headings from a withheld digest.
+    # Never forward the surrounding private section or an access code.
+    kept=[]
+    for section in re.split(r'(?m)(?=^\s*\d+\.\s)',text):
+        if not PRIVATE.search(section) and not SENSITIVE_BODY.search(section):
+            kept.append(section)
+            continue
+        for line in section.splitlines():
+            label=re.sub(r'[#*]','',line).strip()
+            if re.fullmatch(r'[A-Za-z]+ [0-9, ]+[-\u2013] Midterm Exams \(Early Dismissal for Students\)|'
+                            r'[A-Za-z ]{2,45} Applications Open: Due by [A-Za-z]+ \d{1,2}(?:st|nd|rd|th)?',
+                            label,re.I) and not PRIVATE.search(label) and not SENSITIVE_BODY.search(label):
+                kept.append(label)
+    return '\n'.join(kept)
 
 
 def read_mail():
@@ -70,8 +89,7 @@ def read_mail():
                 text = clean_text(content)
                 review_required=review_required or len(text)>14000
                 # Remove private digest sections before extracting reminders.
-                sections = re.split(r'(?m)(?=^\s*\d+\.\s)', text)
-                text = '\n'.join(s for s in sections if not PRIVATE.search(s) and not SENSITIVE_BODY.search(s))
+                text = filtered_sections(text)
                 if not text or PRIVATE.search(text): continue
                 try: sent = parsedate_to_datetime(str(msg['Date'])).astimezone(LOCAL).isoformat()
                 except (ValueError, TypeError): continue
