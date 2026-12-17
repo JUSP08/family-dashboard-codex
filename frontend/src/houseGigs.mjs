@@ -54,6 +54,15 @@ export function recurringJobs(templates) {
   return templates.find(t => t.id === settingsId)?.customJobs || [];
 }
 
+// Original titles are already used by stored rules and older claims.
+// Keep those keys fixed even when the displayed title or area changes.
+export function builtInJobs(templates = []) {
+  const edits = templates.find(t => t.id === settingsId)?.builtInEdits;
+  return rooms.flatMap(room => room.jobs.map(job => ({
+    ...job, area: room.name, ...edits?.[job.title], recurringId: job.title,
+  })));
+}
+
 function withCustomJobs(templates, jobs) {
   return templates.map(t => t.id === settingsId ? { ...t, customJobs: jobs } : t);
 }
@@ -67,11 +76,12 @@ export function saveRecurring(templates, draft) {
   if (!areas.includes(draft.area) || !Number.isSafeInteger(expectedMinutes) || expectedMinutes < 1) {
     throw new Error("Choose an area and enter a whole number of minutes.");
   }
-  if (draft.recurringId && !jobs.some(j => j.recurringId === draft.recurringId)) {
+  const originals = builtInJobs(templates);
+  const isOriginal = originals.some(j => j.recurringId === draft.recurringId);
+  if (!isOriginal && draft.recurringId && !jobs.some(j => j.recurringId === draft.recurringId)) {
     throw new Error("This job was removed on another screen. Cancel and add it again.");
   }
-  const others = jobs.filter(j => j.recurringId !== draft.recurringId);
-  const taken = [...rooms.flatMap(room => room.jobs), ...others];
+  const taken = [...originals, ...jobs].filter(j => j.recurringId !== draft.recurringId);
   if (taken.some(j => j.title.toLowerCase() === title.toLowerCase())) {
     throw new Error("Another recurring job already uses that title.");
   }
@@ -80,9 +90,14 @@ export function saveRecurring(templates, draft) {
   const recurringId = draft.recurringId || "custom-" + crypto.getRandomValues(new Uint32Array(4)).join("-");
   const job = {
     recurringId, title, area: draft.area, icon: draft.icon.trim() || "⭐", expectedMinutes,
-    compensationType: "money", description: steps[0], successCriteria: steps.at(-1), steps,
+    compensationType: "money", description: draft.description?.trim() ?? steps[0], successCriteria: steps.at(-1), steps,
   };
   const updated = updateRules(templates, { [recurringId]: draft.rule });
+  if (isOriginal) {
+    return updated.map(t => t.id === settingsId
+      ? { ...t, builtInEdits: { ...t.builtInEdits, [recurringId]: job } }
+      : t);
+  }
   return withCustomJobs(updated, draft.recurringId
     ? jobs.map(j => j.recurringId === recurringId ? job : j)
     : [...jobs, job]);
@@ -101,8 +116,11 @@ export function removeRecurring(templates, recurringId) {
 }
 
 function matchesJob(gig, job) {
-  if (job.recurringId || gig.recurringId) return gig.recurringId === job.recurringId;
-  return (gig.houseTitle || gig.title).trim().toLowerCase() === job.title.toLowerCase();
+  if (gig.recurringId) return gig.recurringId === job.recurringId;
+  if (gig.houseTitle) return gig.houseTitle === job.recurringId;
+  if (job.recurringId.startsWith("custom-")) return false;
+  const title = gig.title.trim().toLowerCase();
+  return title === job.recurringId.toLowerCase() || title === job.title.toLowerCase();
 }
 
 function startDay(today, period) {
@@ -115,11 +133,11 @@ function startDay(today, period) {
 }
 
 export function boardFor(gigs, today, templates = []) {
-  const custom = recurringJobs(templates);
+  const jobs = [...recurringJobs(templates), ...builtInJobs(templates)];
   const groups = rooms.map(room => ({
-    ...room, jobs: [...custom.filter(j => j.area === room.name), ...room.jobs],
+    ...room, jobs: jobs.filter(j => j.area === room.name),
   }));
-  const other = custom.filter(j => j.area === "Other");
+  const other = jobs.filter(j => j.area === "Other");
   if (other.length) groups.push({ name: "Other", color: "#c4b5fd", jobs: other });
   return groups.map(room => ({ ...room, jobs: room.jobs.flatMap(job => {
     const rule = ruleFor(job, templates);

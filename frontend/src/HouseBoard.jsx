@@ -16,7 +16,7 @@ export default function HouseBoard({ gigs, templates, today, activeGig, resume, 
         <strong className="flex-1 text-lg text-white break-words min-w-0">{job.title}</strong>
         <strong className="text-emerald-300 text-xl">{job.compensationType === "money" ? "$" + job.compensationAmount : job.compensationAmount + " min"}</strong>
       </span>
-      <span className="block text-base text-slate-300 my-2">{job.successCriteria || job.description}</span>
+      <span className="block text-base text-slate-300 my-2">{job.description || job.successCriteria}</span>
       {job.remaining != null && <span className="block text-sm text-sky-200 mb-2">
         {job.remaining} left {job.period === "day" ? "today" : "this " + job.period}
       </span>}

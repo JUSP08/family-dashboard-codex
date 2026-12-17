@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { recurringJobs, saveRecurring, removeRecurring, rooms, boardFor, releaseGig, ruleFor, updateRules, readyForReview, stepsFor } from "./houseGigs.mjs";
+import { builtInJobs, recurringJobs, saveRecurring, removeRecurring, rooms, boardFor, releaseGig, ruleFor, updateRules, readyForReview, stepsFor } from "./houseGigs.mjs";
 
 const jobs = rooms.flatMap(r => r.jobs);
 test("each area offers a quick job and two larger cash jobs", () => {
@@ -116,4 +116,51 @@ test("recurring gigs require distinct titles, whole minutes and a nonempty check
     {checklist:" \n "}, {expectedMinutes:1.5}, {area:"unknown"}]) {
     assert.throws(() => saveRecurring(templates, {...draft,...change}));
   }
+});
+
+test("all nine originals support full edits that survive reloads and later changes to pay", () => {
+  let templates = saveRecurring([], { ...draft, description: "Independent custom description" });
+  const originals = builtInJobs(templates);
+  assert.equal(originals.length, 9);
+  for (const [i, job] of originals.entries()) {
+    templates = saveRecurring(templates, {
+      ...job, title: "Revised " + i, area: "Other", icon: "🪴", expectedMinutes: 5 + i,
+      description: "Overview " + i, checklist: "First\nSecond\nThird\nLast",
+      rule: { amount: i + 1, period: "week", limit: 2 },
+    });
+  }
+  templates = updateRules(JSON.parse(JSON.stringify(templates)), {
+    [basket.title]: { amount: 7.25, period: "month", limit: 4 },
+  });
+  const board = boardFor([], "2026-12-27", templates);
+  const offers = board.at(-1).jobs;
+  assert.equal(offers.length, 10);
+  assert.equal(offers[0].description, "Independent custom description");
+  for (const [i, job] of offers.slice(1).entries()) {
+    assert.equal(job.title, "Revised " + i);
+    assert.equal(job.description, "Overview " + i);
+    assert.equal(job.icon, "🪴");
+    assert.equal(job.expectedMinutes, 5 + i);
+    assert.deepEqual(stepsFor(job), ["First", "Second", "Third", "Last"]);
+    assert.equal(job.compensationAmount, i ? i + 1 : 7.25);
+    assert.equal(job.remaining, i ? 2 : 4);
+    assert.equal(job.period, i ? "week" : "month");
+  }
+});
+
+test("old and new claims keep counting through repeated built-in renames", () => {
+  const original = builtInJobs()[0];
+  const edit = { ...original, title: "First rename", rule: ruleFor(original), checklist: "Updated" };
+  const saved = saveRecurring([], edit);
+  const old = { ...basket, houseTitle: basket.title, claimedBy: "one" };
+  const first = boardFor([old, paid], paid.finishedDay, saved)[0].jobs[0];
+  assert.equal(first.remaining, 1);
+  const newer = { ...first, claimedBy: "two", houseTitle: first.title };
+  const renamed = saveRecurring(saved, { ...edit, title: "Second rename", checklist: "Changed again" });
+  const board = boardFor([old, paid, newer], paid.finishedDay, renamed);
+  assert.ok(!board[0].jobs.some(j => j.recurringId === basket.title));
+  assert.deepEqual(newer.steps, ["Updated"]);
+  assert.deepEqual(old.steps, basket.steps);
+  assert.throws(() => saveRecurring(renamed, { ...draft, title: "second RENAME" }));
+  assert.throws(() => saveRecurring(renamed, { ...edit, checklist: " " }));
 });
