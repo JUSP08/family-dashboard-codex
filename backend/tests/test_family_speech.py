@@ -33,8 +33,8 @@ class Speech(unittest.TestCase):
                 self.assertEqual(result['school_email']['warning'],mail['warning'])
                 self.assertNotRegex(result['speech'],'Hermes|dashboard|monitoring is connected|approaching')
                 self.assertLessEqual(len(result['speech']),2800)
-                self.assertTrue(result['speech'].endswith('Example sparkle.\n\n'+m.closing_for(D)))
-                self.assertEqual(result['speech'].count(m.closing_for(D)),1)
+                self.assertNotIn('Example sparkle.',result['speech'])
+                self.assertEqual(result['speech'].count(m.closing_for(D)),0)
     def test_daily_closing(self):
         from datetime import timedelta
         from services.family_speech import MORNING_CLOSINGS

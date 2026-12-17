@@ -1,29 +1,54 @@
-from unittest.mock import patch
-from unittest import TestCase
 from datetime import date
-from services import morning_briefing_service as m
-def event(title,start=None):
- return dict(title=title,start=start,all_day=not start,sources=['Family'])
+from unittest import TestCase
+from services.school_brief import school_lines
+from services.family_speech import HIGH_DRILL, JOHNSON_DRILL
+
+DAY = date(2026,12,17)
+
+def event(title, n=17, **extra):
+    return dict(title=title, date=f'2026-12-{n}', sources=['Family'], all_day=True, **extra)
+
+
 class Order(TestCase):
- def test_order(self):
-  agenda=[event('Optional: Shop'),event('Dinner','2026-12-18T00:00:00Z'),event('Festival'),event('Trip (optional)','2026-12-17T08:00:00-05:00'),event('Breakfast','2026-12-17T07:45:00-05:00')]
-  school=[event('Assembly'),event('School pickup','2026-12-17T15:00:00-05:00')]
-  lines=m.schedule_lines(agenda,school,['Notice.'],{})
-  for line,title in zip(lines,['Breakfast','School pickup','Dinner','Festival','Assembly','Notice','Trip','Shop'],strict=True):
-   self.assertIn(title,line)
- def test_shortened(self):
-  for n in [3,3200]:
-   events=[event('Assembly'),event('X'*n),event('Family walk (optional)'),event('Optional: School trip'),event('Dinner','2026-12-17T19:00:00-05:00'),event('School pickup','2026-12-17T15:00:00-05:00')]
-   with patch.object(m,'get_full_state',return_value={}),patch.object(m,'weather_for',return_value={'summary':'Sunny'}),patch.object(m,'calendar_for',return_value=(events,[],[])),patch.object(m,'get_bus_status',return_value=dict(connected=True,warnings=[],checked_at=1)),patch.object(m,'get_school_email',return_value={'items':[]}),patch.object(m,'sparkle_for',return_value={'speech':'Sparkle here.'}):
-    speech=m.generate(date(2026,12,17))['speech']
-    self.assertNotIn('School trip',speech)
-    indexes=[speech.index(x) for x in ['School pickup','Dinner','Assembly','Family walk','Sparkle here']]
-    self.assertEqual(indexes,sorted(indexes))
-    self.assertLessEqual(len(speech),2800)
- def test_drill(self):
-  profile={'children':[dict(name='Alex',school='Bethel High School'),dict(name='Jo',school='Johnson Elementary')]}
-  events=[event('BHS morning bus drill \u2022 sneakers + pants if riding'),event('Johnson morning bus drill \u2022 sneakers + comfortable pants'),event('Johnson School: Bus evacuation drill')]
-  lines=m.schedule_lines([],events,[],profile)
-  self.assertEqual(len(lines),1)
-  self.assertIn('Alex and Jo',lines[0])
-  self.assertEqual(len(m.schedule_lines([],events,[],{})),3)
+    def test_order_and_scope(self):
+        events = [event('JES field trip'),event('BMS quiz',18),event('BHS practice'),
+                  event('BOE Meeting',20),event('Board of Education meeting'),
+                  event('School budget discussion'),event('Dinner'),event('BMS optional trip'),
+                  event('BMS homework due',private_followup=True),event('BHS quiz',briefing_eligible=False)]
+        events[4].update(sources=['BHS Calendar'],all_day=False,start='2026-12-17T17:00:00Z')
+        lines=school_lines(events,[],DAY,{})
+        self.assertEqual(len(lines),3)
+        for line,title in zip(lines,['BHS practice','BMS quiz','JES field trip']):
+            self.assertIn(title,line)
+
+    def test_three_school_days_after_today(self):
+        events=[event('BHS assignment due',17),event('School closed',21),
+                event('BMS exam',22),event('BMS concert',22),event('BHS quiz',24)]
+        mail=[event('JES RSVP',23),event('BMS exam',22),event('BHS assignment due',17)]
+        lines=school_lines(events,mail,DAY,{})
+        self.assertEqual(len(lines),3)
+        self.assertIn('assignment',lines[0])
+        self.assertIn('Tuesday',lines[1])
+        self.assertIn('Wednesday',lines[2])
+
+    def test_drill(self):
+        profile={'children':[dict(name='Alex',school='Bethel High School'),dict(name='Jo',school='Johnson Elementary')]}
+        events=[event('BHS morning bus drill'),event('Johnson morning bus drill'),event('Johnson School: Bus evacuation drill')]
+        lines=school_lines(events,[event(HIGH_DRILL),event(JOHNSON_DRILL)],DAY,profile)
+        self.assertEqual(len(lines),1)
+        self.assertIn('Alex and Jo',lines[0])
+        self.assertIn('weather',lines[0])
+        self.assertIn('non-slip',lines[0])
+
+    def test_wrestling_conflict(self):
+        rows=[dict(event(title),start=f'2026-12-17T14:{minute}:00-05:00',all_day=False)
+              for title,minute in [('BHS Wrestling home meet',25),('BHS Wrestling match vs. Sample',45)]]
+        line,=school_lines(rows,[],DAY,{})
+        self.assertIn('2:25 PM and 2:45 PM',line)
+        self.assertIn('Confirm',line)
+
+    def test_deadlines_survive_routine_activity_limit(self):
+        events=[event(f'BHS assembly {i}') for i in range(60)]
+        lines=school_lines(events,[event('JES permission slip due',22)],DAY,{})
+        self.assertIn('permission slip',lines[-1])
+        self.assertLessEqual(len(' '.join(lines).split()),115)

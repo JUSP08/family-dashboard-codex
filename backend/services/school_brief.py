@@ -1,0 +1,156 @@
+"""Select school-only speech without changing calendar entries or delivery state."""
+import re
+from datetime import date, timedelta
+from services.family_email_policy import speaker_allowed
+from services.family_speech import clock, name_for, natural, say_event, say_item, unique_events
+from services.school_priority import allowed
+
+WINDOW = 21
+LEVELS = (r'BHS|high school', r'BMS|middle school',
+          r'JES|RES|BES|Johnson|Rockwell|Berry|elementary')
+SKIP = re.compile(r'\b(BOE|board of (?:education|ed)|school board|budget|tentative|optional|'
+                  r'if participating|committee meeting|board meeting)\b', re.I)
+DUE = re.compile(r'\b(due(?! to )|deadline|RSVP|assessment|quiz|test|exam|homework|assignment|'
+                 r'worksheet|permission slip|submit|turn in|register by|sign up by|return by|pay by|complete by|forms? by)\b', re.I)
+CLOSED = re.compile(r'\b(no school|schools? (?:is |are )?closed|no classes|no students|'
+                    r'(?:winter|spring|holiday|thanksgiving|february|april) (?:break|recess|vacation))\b', re.I)
+ACTION = re.compile(r'\b(bring|wear|pack|pickup|pick up|drill|delayed|delay|early dismissal|'
+                    r'half day|no late bus|cancelled|canceled|rescheduled|concert|match|meet|'
+                    r'game|practice|rehearsal|field trip|assembly|performance|competition)\b', re.I)
+
+
+def level(row, profile):
+    schools = ' '.join(p.get('school','') for p in profile.get('children',[])
+                       if p.get('name') in (row.get('children') or []))
+    for field in (row['title'], row.get('school') or '', schools, ' '.join(row.get('sources',[]))):
+        for i, pattern in enumerate(LEVELS):
+            if re.search(r'\b(?:'+pattern+r')\b',field,re.I):
+                return i
+    return 3
+
+
+def horizon(day, closed):
+    remaining = 3
+    for offset in range(1,WINDOW):
+        when = day + timedelta(days=offset)
+        if when.weekday()<5 and when not in closed:
+            remaining -= 1
+            if not remaining:
+                break
+    return when
+
+
+def render(row, when, day, profile):
+    title = row['title']
+    if when == day and not row['mail']:
+        return say_event(row,profile)
+    label = 'today' if when == day else 'tomorrow' if (when-day).days == 1 else when.strftime('%A, %B ')+str(when.day)
+    item = dict(row, text=title, date=when.isoformat())
+    line = say_item(item,day,profile)
+    if when != day and natural(title) in line and not re.search(
+            r'\b(?:tomorrow|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? \d+)\b',line,re.I):
+        line = label[0].upper()+label[1:] + ', ' + line
+    return line
+
+
+def school_lines(events, mail, day, profile):
+    rows = []
+    closures = set()
+    for is_mail, items in ((False,unique_events(events)),(True,mail)):
+        for raw in items:
+            title = (raw.get('title') or raw.get('text') or '').strip()
+            row = dict(raw,title=title,mail=is_mail)
+            if (not title or len(title)>300 or not allowed(row) or not speaker_allowed(row) or row.get('optional')
+                    or SKIP.search(title) or SKIP.search(row.get('text',''))):
+                continue
+            try:
+                when = date.fromisoformat(row.get('date',day.isoformat()))
+            except (TypeError,ValueError):
+                continue
+            group = level(row,profile)
+            if group == 3 and not (is_mail or row.get('schoolTask') or re.search(
+                    r'\b(schools?|district|BPS)\b',title+' '+' '.join(row.get('sources',[])),re.I)):
+                continue
+            if CLOSED.search(title) and not row.get('cancelled'):
+                closures.add(when)
+            if not row.get('continuation') or CLOSED.search(title):
+                rows.append((group,when,row))
+
+    last = horizon(day,closures)
+    selected = {}
+    drills = {}
+    wrestling = []
+    for group,when,row in rows:
+        title = row['title']
+        due = DUE.search(title) or row.get('schoolTask')
+        if not day <= when <= last or (when != day and not due):
+            continue
+        if row.get('ongoing') and not due:
+            continue
+        timed = not row.get('all_day',True) and clock(row)
+        if not (due or timed or ACTION.search(title) or CLOSED.search(title)):
+            continue
+        if not row.get('cancelled') and not re.search(r'cancel+ed|rescheduled',title,re.I) and when == day:
+            if re.search(r'\bbus (?:evacuation )?drill\b',title,re.I) and group in (0,2) and re.search(r'\b(BHS|Johnson)\b',title,re.I):
+                drills.setdefault(group,[]).append(row)
+                continue
+            if timed and re.fullmatch(r'BHS wrestling (?:home meet|match vs\.? .+)',title,re.I):
+                wrestling.append(row)
+                continue
+        key = re.sub(r'\W+',' ',title.casefold()).strip()
+        key = re.sub(r'^reminder ', '',key)
+        key = re.sub(r'^(?:bethel )?(?:high school|middle school|bhs|bms) ','',key)
+        key = re.sub(r'^(?:reminder|remember to) ','',key)
+        key = re.sub(r'\s+(?:today|tomorrow)$','',key)
+        if group == 2:
+            site = re.search(r'\b(Johnson|JES|Rockwell|RES|Berry|BES)\b', title+' '+' '.join(row.get('sources',[])),re.I)
+            if site:
+                campus = {'jes':'johnson','res':'rockwell','bes':'berry'}.get(site[0].lower(),site[0].lower())
+                key = campus+' '+re.sub(r'^(johnson|jes|rockwell|res|berry|bes) (?:school )?', '',key)
+        identity = (group,when,key,bool(row.get('cancelled')))
+        line = render(row,when,day,profile)
+        urgent = due or CLOSED.search(title) or row.get('cancelled') or re.search(
+            r'\b(drill|early dismissal|delay|delayed|no late bus|cancel+ed)\b',title,re.I)
+        rank = 0 if urgent else 1 if timed else 2
+        previous = selected.get(identity)
+        if previous and previous[2] and timed and previous[2]!=timed:
+            line = natural(title)+'. Check the calendar for conflicting times.'
+        elif previous and (previous[2] or not timed):
+            continue
+        selected[identity] = (rank,line,timed)
+
+    if drills:
+        labels = []
+        for group in sorted(drills):
+            school = 'Bethel High School' if group == 0 else 'Johnson Elementary'
+            labels.append(name_for(drills[group][0],profile,school) or school)
+        line = ' and '.join(labels)+', bus drill today. If riding, wear comfortable pants and closed-toe, flat, non-slip shoes.'
+        if any('weather' in r['title'].lower() for r in drills.get(0,[])):
+            line += ' The high school drill depends on weather.'
+        selected['drill'] = (0,line,None)
+    if wrestling:
+        times = sorted(set(clock(r) for r in wrestling))
+        if len(times)>1:
+            labels = ' and '.join(t.strftime('%I:%M %p').lstrip('0') for t in times)
+            line = f'BHS wrestling lists {labels}. Confirm the start time.'
+        else:
+            line = say_event(max(wrestling,key=lambda r:len(r['title'])),profile)
+        selected['wrestling'] = (1,line,times[0])
+
+    def order(key):
+        group,when = key[:2] if isinstance(key,tuple) else (min(drills) if key=='drill' else 0,day)
+        rank,_,start = selected[key]
+        return group,when,rank,start.timestamp() if start else 0
+
+    # Reserve space for deadlines and safety items before routine activities.
+    budget = 115 - sum(len(line.split()) for rank,line,_ in selected.values() if rank==0)
+    lines = []
+    for key in sorted(selected,key=order):
+        rank,line,_ = selected[key]
+        if rank:
+            if len(line.split())>budget:
+                continue
+            budget -= len(line.split())
+        if line not in lines:
+            lines.append(line)
+    return lines

@@ -21,3 +21,9 @@ test('mixed UTC and offset timestamps stay in chronological order',()=>{
   {id:'2',summary:'Afternoon',start:{dateTime:'2026-11-10T20:00:00Z'},end:{dateTime:'2026-11-10T21:00:00Z'}}]}]});
  assert.deepEqual(rows.map(e=>e.title),['Afternoon','Evening']);
 });
+test('lookahead includes school closure spans and preserves hidden dates',()=>{
+ const rows=filter({days:5,sources:[{id:'a',label:'School',items:[
+   event('1','No school','2026-11-11','2026-11-13'),event('2','Hidden','2026-11-13','2026-11-14')
+ ]}],hiddenEventIds:['2'],customEvents:[{id:'3',date:'2026-11-14',title:'BMS quiz'}]});
+ assert.deepEqual(rows.map(r=>[r.date,r.continuation]),[['2026-11-11',false],['2026-11-12',true],['2026-11-14',false]]);
+});

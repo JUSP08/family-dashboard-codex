@@ -379,16 +379,20 @@ def run(apply=False):
         state['last_run']=report;private_save(STATE,state)
         day=today+timedelta(days=1 if now.hour>=12 else 0)
         while day.weekday()>=5:day+=timedelta(days=1)
-        reminders=[];seen=set()
+        reminders=[];speech_candidates=[];seen=set()
         for item in sorted(state['items'],key=lambda i:i['source_received'],reverse=True):
             if family.profile() and not item.get('classification'):continue
             if item.get('ongoing'):
                 if item.get('expires','')<day.isoformat():continue
                 item={**item,'date':day.isoformat()}
-            if item['kind']!='reminder' or not day.isoformat()<=item['date']<=(day+timedelta(days=7)).isoformat():continue
+            if item['kind']!='reminder' or not day.isoformat()<=item['date']<=(day+timedelta(days=20)).isoformat():continue
             key=(normalized(item['title']),item['date'])
             if key in seen:continue
-            seen.add(key);reminders.append({**item,'text':item['title']+' — '+item['date']+'.'})
+            seen.add(key)
+            row={**item,'text':item['title']+' — '+item['date']+'.'}
+            speech_candidates.append(row)
+            if item['date'] <= (day+timedelta(days=7)).isoformat():
+                reminders.append(row)
         for outcome in state.get('outcomes',{}).values():
             if not family.profile() and outcome['status']=='needs_review' and outcome['source']=='sportsyou.com' and (day-datetime.fromisoformat(outcome['received']).date()).days<=7:
                 reminders.append({'date':day.isoformat(),'source':'sportsyou.com','source_subject':outcome['subject'],
@@ -397,5 +401,6 @@ def run(apply=False):
         if truncated or report['backlog']:warnings.append('School email scan is partial; more notices may be pending.')
         if review:warnings.append('Some school calendar changes need review in Hermes.')
         mail.save({'date':day.isoformat(),'checked_at':time.time(),'processing':'hermes-openrouter',
+            'speech_candidates':speech_candidates,
             'items':sorted(reminders,key=family.reminder_order)[:12],'warning':' '.join(warnings) or None})
         return report

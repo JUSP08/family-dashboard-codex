@@ -21,10 +21,11 @@ from services.bus_alert_service import get_bus_status
 from services.home_assistant_service import _request
 from services.school_email_service import get_school_email, start_school_email_worker
 from services.sparkle_service import get_current_sparkle
-from services.family_email_policy import local_settings, speaker_allowed, profile as family_profile
+from services.family_email_policy import speaker_allowed, profile as family_profile
 from services.bethel_hourly import weather_for
-from services.family_speech import closing_for, unique_events, say_event, say_notices, spoken_date, queued_sparkle
-from services.school_priority import email_order, school_order, upcoming_tasks, speech_limit
+from services.family_speech import closing_for, unique_events, queued_sparkle
+from services.school_priority import school_order, allowed
+from services.school_brief import school_lines, WINDOW
 
 LOCAL = ZoneInfo('America/New_York')
 ENABLED = os.getenv('MORNING_BRIEFING_ENABLED', 'false').lower() == 'true'
@@ -60,7 +61,7 @@ def next_weekday(now=None):
 def calendar_for(day):
     state=get_full_state()
     start=datetime.combine(day,clock_time(),LOCAL)
-    end=datetime.combine(day+timedelta(days=1),clock_time(),LOCAL)
+    end=datetime.combine(day+timedelta(days=WINDOW),clock_time(),LOCAL)
     sources=[s for s in state.get('calendarSources',[]) if s.get('type')=='google_api']
     warnings=[]
     def fetch(source):
@@ -74,9 +75,14 @@ def calendar_for(day):
         results=list(pool.map(fetch,sources))
     if not sources: warnings.append('No connected calendar sources are configured.')
     warnings += [w for _,w in results if w]
-    if family_profile():
-        state['customEvents']=[e for e in state.get('customEvents',[]) if speaker_allowed(e) and (e.get('hermesOwner')!='school-email' or e.get('classification') in ('confirmed','general_interest'))]
-    payload={'date':day.isoformat(),'sources':[s for s,_ in results],
+    def eligible(e):
+        if not speaker_allowed(e) or not allowed(e):
+            return False
+        if e.get('sourceKind')=='verified-school-task':
+            return e.get('classification')=='confirmed' and e.get('briefing_eligible') is True
+        return e.get('hermesOwner')!='school-email' or e.get('classification') in ('confirmed','general_interest')
+    state={**state,'customEvents':[e for e in state.get('customEvents',[]) if eligible(e)]}
+    payload={'date':day.isoformat(),'days':WINDOW,'sources':[s for s,_ in results],
              **{k:state.get(k,[]) for k in ('customEvents','hiddenEventIds','calendarFilters')}}
     try:
         process=subprocess.run(['node',str(PROJECT_ROOT/'ops/briefing-calendar-filter.mjs')],
@@ -115,48 +121,12 @@ def sparkle_for(day, now=None):
 
 
 
-def optional_event(e):
-    return bool(e.get('optional') or re.search(
-        r'^\s*(?:optional\b|\[optional\]|\(optional\))|(?:\s|^)(?:\[optional\]|\(optional\))\s*$',
-        e.get('title',''),re.I))
-
-def speech_order(e):
-    from services.family_speech import clock
-    start=None if e.get('all_day') else clock(e)
-    return (optional_event(e),start is None,start.timestamp() if start else 0)
-
-def schedule_lines(agenda,reminders,notices,profile):
-    from services.family_speech import name_for
-    # Calendar notices for the same drill arrive separately from the email reminders.
-    school=list(reminders)
-    titles=['BHS morning bus drill \u2022 sneakers + pants if riding',
-            'Johnson morning bus drill \u2022 sneakers + comfortable pants',
-            'Johnson School: Bus evacuation drill']
-    drills={e['title']:e for e in school if e['title'] in titles and e.get('all_day')
-            and not e.get('cancelled') and not optional_event(e)}
-    if all(t in drills for t in titles[:2]):
-        high=name_for(drills[titles[0]],profile,'Bethel High School')
-        elem=name_for(drills[titles[1]],profile,'Johnson Elementary')
-        if high and elem and high!=elem:
-            line=(f"{high} and {elem}, you both have bus drills scheduled for this morning. "
-                  "If you're riding the bus, wear comfortable pants and closed-toe shoes with flat, non-slip soles. "
-                  f"{high}, yours depends on the weather.")
-            school=[dict(e,combined_drill=line) if e is drills[titles[0]] else e
-                    for e in school if e is drills[titles[0]] or e not in drills.values()]
-    selected=sorted(agenda,key=speech_order)[:5]+sorted(school,key=speech_order)[:3]
-    lines=[]
-    optional=[]
-    for e in sorted(selected,key=speech_order):
-        line=e.get('combined_drill') or say_event(e,profile)
-        (optional if optional_event(e) else lines).append(line)
-    return lines+notices+optional
-
-
 def generate(day):
     weather=weather_for(day)
     events,warnings,sources=calendar_for(day)
     reminders=[];agenda=[]
-    for event in unique_events(events):
+    today=[e for e in events if e.get('date',day.isoformat())==day.isoformat() and not e.get('continuation')]
+    for event in unique_events(today):
         if not speaker_allowed(event):continue
         school = re.search(r'\b(school|BHS|BMS|JES|RES|Johnson|Rockwell|Berry)\b',' '.join(event['sources'])+' '+event['title'],re.I)
         reminder = school and (event['all_day'] or re.search(r'\b(bring|wear|pack|permission|deadline|early dismissal|no school|closed)\b',event['title'],re.I))
@@ -166,37 +136,16 @@ def generate(day):
     bus_issue=not bus['connected'] or bool(bus['warnings'])
     bus_text=('Bus alerts need attention. '+ ' '.join(bus['warnings'][:2])) if bus_issue else 'Connected'
     profile=family_profile() or {}
-    greeting=f"Good morning, {local_settings().get('greeting', 'family')}! It's {spoken_date(day)}."
-    pieces=[greeting,weather.get('spoken') or weather['summary']]
+    school_email=dict(get_school_email(day))
+    candidates=school_email.pop('speech_candidates',school_email['items'])
+    lines=school_lines(events,candidates,day,profile)
+    pieces=['Good morning.'] + lines
     if warnings:pieces.append('Some calendar information is incomplete.')
-    school_email=get_school_email(day)
-    eligible=[i for i in school_email['items'] if speaker_allowed(i)]
-    try:
-        advance=list(upcoming_tasks(get_full_state().get('customEvents',[]),day))
-    except Exception:
-        advance=[]
-        warnings.append('Upcoming assignments could not be checked.')
-    spoken_items=email_order(eligible+advance,day)
-    limit=speech_limit(spoken_items,day)
-    notices=say_notices(spoken_items[:limit],day,profile)
-    lines=schedule_lines(agenda,reminders,notices,profile)
-    pieces.extend(lines)
     if bus_issue:pieces.append(bus_text)
+    if len(pieces)==1:pieces.append('School email is unavailable.' if school_email.get('warning') else 'No school reminders to announce.')
     sparkle=sparkle_for(day)
-    closing=closing_for(day)
-    ending=sparkle['speech']+'\n\n'+closing
-    pieces.append(ending)
     speech='\n\n'.join(pieces)
-    if len(speech)>2800:
-        pieces=[greeting,weather.get('spoken') or weather['summary']]
-        if warnings:pieces.append('Some calendar information is incomplete.')
-        if bus_issue:pieces.append(bus_text)
-        for line in lines:
-            if sum(map(len,pieces))+len(line)+len(ending)<2680:
-                pieces.append(line)
-        pieces.append(ending)
-        speech='\n\n'.join(pieces)
-    return {'date':day.isoformat(),'speech_version':8,'generated_at':time.time(),'weather':weather,'agenda':agenda,
+    return {'date':day.isoformat(),'speech_version':9,'generated_at':time.time(),'weather':weather,'agenda':agenda,
             'school_reminders':reminders,'calendar_sources':sources,'warnings':warnings,
             'bus':{'checked_at':bus['checked_at'],'connected':bus['connected'],'warnings':bus['warnings'],'summary':bus_text},
             'speech':speech,'schedule':SCHEDULE,'school_email':school_email,'sparkle':sparkle,
@@ -212,7 +161,7 @@ def get_briefing(date_text=None, force=False):
     with _lock:
         with connect() as db:
             row=db.execute('SELECT generated,payload FROM briefings WHERE day=?',(day.isoformat(),)).fetchone()
-        if not force and row and time.time()-row['generated']<300 and json.loads(row['payload']).get('speech_version')==8:
+        if not force and row and time.time()-row['generated']<300 and json.loads(row['payload']).get('speech_version')==9:
             result=json.loads(row['payload']);result['schedule']=SCHEDULE;return with_delivery(result)
         result=generate(day)
         with connect() as db:

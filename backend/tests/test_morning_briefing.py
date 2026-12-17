@@ -33,10 +33,11 @@ class BriefingTests(unittest.TestCase):
             current.assert_called_once_with(today_key='2026-11-10')
         with patch.object(m,'get_current_sparkle',side_effect=RuntimeError):
             self.assertFalse(m.sparkle_for(now.date(),now)['available'])
-    def test_sparkle_included_even_when_long_briefing_shortened(self):
+    def test_sparkle_stays_on_screen_only(self):
         with patch.object(m,'weather_for',return_value={'summary':'Weather.'}),patch.object(m,'calendar_for',return_value=([{'title':'Long event '*400,'sources':['Family'],'all_day':True}],[],[])),patch.object(m,'get_bus_status',return_value={'connected':True,'warnings':[],'checked_at':1}),patch.object(m,'sparkle_for',return_value={'speech':"Today's Sparkle: Local card."}),patch.object(m,'get_school_email',return_value={'items':[]}):
             result=m.generate(date(2026,11,10))
-            self.assertIn("Today's Sparkle: Local card.",result['speech'])
+            self.assertNotIn("Sparkle",result["speech"])
+            self.assertIn("Local card.",result["sparkle"]["speech"])
             self.assertLess(len(result['speech']),2800)
     def test_weekdays_and_late_restart(self):
         with patch.object(m,'ENABLED',True):
@@ -56,7 +57,7 @@ class BriefingTests(unittest.TestCase):
                 {'title':'CANCELED soccer','sources':['Family'],'all_day':False,'start':'2026-11-10T18:45:00-05:00'}]
         with patch.object(m,'weather_for',return_value={'summary':'Forecast.'}),patch.object(m,'calendar_for',return_value=(events,[],['Family','BMS Calendar'])),patch.object(m,'get_bus_status',return_value={'connected':True,'warnings':[],'checked_at':1}):
             result=m.generate(date(2026,11,10));self.assertEqual(len(result['school_reminders']),1)
-            self.assertIn('6:45 PM',result['speech']);self.assertIn('CANCELED',result['speech'])
+            self.assertNotIn('soccer',result['speech']);self.assertIn('Bring costume',result['speech'])
     def test_bus_alert_takes_priority(self):
         with patch.object(m,'is_due',return_value=True),patch.object(m,'get_briefing',return_value={'speech':'Test'}),patch.object(m,'get_bus_status',return_value={'active':{'key':'bus'}}),patch.object(m,'_request') as request:
             self.assertEqual(m.deliver_due(),'skipped_for_bus_alert');request.assert_not_called()
