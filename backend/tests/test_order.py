@@ -94,3 +94,24 @@ class Order(TestCase):
         self.assertIn('Sam, Bring sneakers. Tomorrow, quiz due.',lines)
         self.assertIn('Sam and Jo, bring lunch.',lines)
         self.assertIn('Jo, pack gloves.',lines)
+
+    def test_adults_after_all_children_even_when_rsvp_names_an_older_child(self):
+        profile={'children':[dict(name='Max',school='Bethel High School',grade=10),
+                             dict(name='Pat',school='Bethel Middle School',grade=6),
+                             dict(name='Jo',school='Johnson Elementary',grade=4),
+                             dict(name='Sam',school='Rockwell Elementary',grade=1)]}
+        rows=[event('BHS Parents, RSVP for practice',18),
+              event('Johnson School: RSVP for Winter Chorus Concert by Dec 18',18,children=['Jo']),
+              event('Rockwell: Dress like a snowperson for Frosty Friday',18,children=['Sam']),
+              event('Pat, remind your parents to pack lunch',18,children=['Pat']),
+              event('Max, bring sneakers',18,children=['Max'])]
+        homework=event('Sam, math workbook pages 15 and 16 are due.',18,children=['Sam'],schoolTask=True)
+        lines=school_lines([homework],rows,date(2026,12,18),profile)
+        self.assertEqual(len(lines),5)
+        self.assertTrue(lines[0].startswith('Max,'))
+        self.assertTrue(lines[1].startswith('Pat,'))
+        self.assertEqual(lines[2].count('Sam'),1)
+        self.assertIn('workbook',lines[2])
+        self.assertIn('Frosty Friday',lines[2])
+        self.assertIn('Parents',lines[3])
+        self.assertIn("Jo's winter chorus concert",lines[4])

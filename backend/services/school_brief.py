@@ -80,11 +80,16 @@ def combine_announcements(entries, profile):
     children = profile.get('children', [])
     blocks = []
     personal = {}
+    adults = []
     for index, line, recipients in entries:
+        # An adult reminder may name a child or school without addressing the child.
+        if re.search(r'\b(?:grown[ -]?ups|parents|guardians|adults)\b',line,re.I) and not re.search(
+                r'\b(?:ask|tell|remind|have) (?:a |your )?(?:parents?|guardians?|adults?)\b',line,re.I):
+            adults.append(line)
+            continue
         named = [c['name'] for c in children if c.get('name') and
                  re.search(r'\b'+re.escape(c['name'])+r'\b',line,re.I)]
-        if (index >= len(children) or len(set(named).union(recipients)) > 1
-                or re.search(r'\b(?:grown-ups|parents|guardians)\b',line,re.I)):
+        if index >= len(children) or len(set(named).union(recipients)) > 1:
             blocks.append((None,[line]))
             continue
         child = children[index]
@@ -119,7 +124,7 @@ def combine_announcements(entries, profile):
                 sentences.append(body[:1].upper()+body[1:] if sentences else body)
         if sentences:
             lines.append(child['name']+', '+' '.join(sentences))
-    return lines
+    return lines + adults
 
 
 def school_lines(events, mail, day, profile):

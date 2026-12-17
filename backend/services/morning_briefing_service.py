@@ -145,7 +145,7 @@ def generate(day):
     if len(pieces)==1:pieces.append('School email is unavailable.' if school_email.get('warning') else 'No school reminders to announce.')
     sparkle=sparkle_for(day)
     speech='\n\n'.join(pieces)
-    return {'date':day.isoformat(),'speech_version':11,'generated_at':time.time(),'weather':weather,'agenda':agenda,
+    return {'date':day.isoformat(),'speech_version':12,'generated_at':time.time(),'weather':weather,'agenda':agenda,
             'school_reminders':reminders,'calendar_sources':sources,'warnings':warnings,
             'bus':{'checked_at':bus['checked_at'],'connected':bus['connected'],'warnings':bus['warnings'],'summary':bus_text},
             'speech':speech,'schedule':SCHEDULE,'school_email':school_email,'sparkle':sparkle,
@@ -161,7 +161,7 @@ def get_briefing(date_text=None, force=False):
     with _lock:
         with connect() as db:
             row=db.execute('SELECT generated,payload FROM briefings WHERE day=?',(day.isoformat(),)).fetchone()
-        if not force and row and time.time()-row['generated']<300 and json.loads(row['payload']).get('speech_version')==11:
+        if not force and row and time.time()-row['generated']<300 and json.loads(row['payload']).get('speech_version')==12:
             result=json.loads(row['payload']);result['schedule']=SCHEDULE;return with_delivery(result)
         result=generate(day)
         with connect() as db:
