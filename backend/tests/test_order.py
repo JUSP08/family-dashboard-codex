@@ -69,5 +69,28 @@ class Order(TestCase):
                   event('JES permission slip due',22),event('BMS exam',18,children=['Alex'])]
         lines = school_lines(events,[event('Alex, homework due today')],DAY,profile)
         expected = ['practice','homework','exam','worksheet','quiz','permission slip','field trip']
-        for word,line in zip(expected,lines,strict=True):
-            self.assertIn(word,line)
+        self.assertEqual(len(lines),5)
+        self.assertEqual(lines[1].count('Alex'),1)
+        self.assertTrue(all(word in lines[1] for word in ['homework','exam','worksheet']))
+        speech=' '.join(lines)
+        positions=[speech.index(word) for word in expected]
+        self.assertEqual(positions,sorted(positions))
+
+    def test_one_address_across_calendar_and_mail(self):
+        profile={'children':[dict(name='Sam',school='Rockwell Elementary',grade=1)]}
+        homework=event('Sam, math workbook pages 15 and 16 are due. Return them to school.',
+                       children=['Sam'],schoolTask=True)
+        outfit=event('Rockwell: Dress like a snowperson for Frosty Friday',children=['Sam'])
+        line,=school_lines([homework],[outfit],DAY,profile)
+        self.assertEqual(line,'Sam, math workbook pages 15 and 16 are due. Return them to school. Dress like a snowperson for Frosty Friday.')
+
+    def test_future_dates_and_shared_announcements(self):
+        profile={'children':[dict(name='Sam',school='Bethel Middle School',grade=8),
+                             dict(name='Jo',school='Bethel Middle School',grade=6)]}
+        rows=[event('Bring sneakers',children=['Sam']),event('quiz due',18,children=['Sam']),
+              event('Sam and Jo, bring lunch',children=['Sam','Jo']),
+              event('Jo, pack gloves',children=['Jo'])]
+        lines=school_lines([],rows,DAY,profile)
+        self.assertIn('Sam, Bring sneakers. Tomorrow, quiz due.',lines)
+        self.assertIn('Sam and Jo, bring lunch.',lines)
+        self.assertIn('Jo, pack gloves.',lines)

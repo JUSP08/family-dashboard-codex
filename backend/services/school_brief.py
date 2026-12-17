@@ -75,6 +75,53 @@ def render(row, when, day, profile):
     return line
 
 
+def combine_announcements(entries, profile):
+    """Combine personal reminders after ranking, preserving shared and adult notices."""
+    children = profile.get('children', [])
+    blocks = []
+    personal = {}
+    for index, line, recipients in entries:
+        named = [c['name'] for c in children if c.get('name') and
+                 re.search(r'\b'+re.escape(c['name'])+r'\b',line,re.I)]
+        if (index >= len(children) or len(set(named).union(recipients)) > 1
+                or re.search(r'\b(?:grown-ups|parents|guardians)\b',line,re.I)):
+            blocks.append((None,[line]))
+            continue
+        child = children[index]
+        name = child.get('name')
+        if not name:
+            blocks.append((None,[line]))
+            continue
+        # Strip a direct address only, never a name used as part of the event.
+        address = (r'^((?:Tomorrow|Today|\w+day, \w+ \d{1,2}), )?'
+                   +re.escape(name)+r'\s*[:,]\s*')
+        body = re.sub(address,r'\1',line,flags=re.I)
+        if named and body == line:
+            blocks.append((None,[line]))
+            continue
+        if index not in personal:
+            personal[index] = []
+            blocks.append((child,personal[index]))
+        personal[index].append((line,body))
+
+    lines = []
+    for child,parts in blocks:
+        if child is None or len(parts)==1:
+            lines.append(parts[0] if child is None else parts[0][0])
+            continue
+        sentences = []
+        for _,body in parts:
+            campus = child.get('school','').split()
+            if campus:
+                body = re.sub(r'^'+re.escape(campus[0])+r'(?: School)?:\s*(?=dress|wear|bring|pack)',
+                              '',body,flags=re.I)
+            if body and body.casefold() not in {s.casefold() for s in sentences}:
+                sentences.append(body[:1].upper()+body[1:] if sentences else body)
+        if sentences:
+            lines.append(child['name']+', '+' '.join(sentences))
+    return lines
+
+
 def school_lines(events, mail, day, profile):
     rows = []
     closures = set()
@@ -117,6 +164,7 @@ def school_lines(events, mail, day, profile):
     last = horizon(day,closures)
     selected = {}
     positions = {}
+    recipients = {}
     drills = {}
     wrestling = []
     johnson_bus = any(
@@ -161,6 +209,7 @@ def school_lines(events, mail, day, profile):
             r'\b(drill|early dismissal|delay|delayed|no late bus|cancel+ed)\b',title,re.I)
         rank = 0 if urgent else 1 if timed else 2
         positions[identity] = min(positions.get(identity,len(profile.get("children",[]))), child_order(row,line,profile))
+        recipients.setdefault(identity,set()).update(row.get('children') or [])
         previous = selected.get(identity)
         if previous and previous[2] and timed and previous[2]!=timed:
             line = natural(title)+'. Check the calendar for conflicting times.'
@@ -195,13 +244,15 @@ def school_lines(events, mail, day, profile):
 
     # Reserve space for deadlines and safety items before routine activities.
     budget = 115 - sum(len(line.split()) for rank,line,_ in selected.values() if rank==0)
-    lines = []
+    entries = []
+    seen = set()
     for key in sorted(selected,key=order):
         rank,line,_ = selected[key]
         if rank:
             if len(line.split())>budget:
                 continue
             budget -= len(line.split())
-        if line not in lines:
-            lines.append(line)
-    return lines
+        if line not in seen:
+            entries.append((positions[key],line,recipients.get(key,())))
+            seen.add(line)
+    return combine_announcements(entries,profile)
