@@ -80,6 +80,11 @@ def school_lines(events, mail, day, profile):
     selected = {}
     drills = {}
     wrestling = []
+    johnson_bus = any(
+        when == day and not row.get('cancelled') and
+        re.search(r'\bJohnson\b.*\bbus (?:evacuation )?drill\b',row['title'],re.I)
+        for _,when,row in rows
+    )
     for group,when,row in rows:
         title = row['title']
         due = DUE.search(title) or row.get('schoolTask')
@@ -91,6 +96,10 @@ def school_lines(events, mail, day, profile):
         if not (due or timed or ACTION.search(title) or CLOSED.search(title)):
             continue
         if not row.get('cancelled') and not re.search(r'cancel+ed|rescheduled',title,re.I) and when == day:
+            if johnson_bus and re.fullmatch(
+                    r'Johnson(?: School)?: wear closed-toe(?:, flat non-slip)? shoes and '
+                    r'(?:comfortable )?pants for the drill[.!]?',title,re.I):
+                continue
             if re.search(r'\bbus (?:evacuation )?drill\b',title,re.I) and group in (0,2) and re.search(r'\b(BHS|Johnson)\b',title,re.I):
                 drills.setdefault(group,[]).append(row)
                 continue

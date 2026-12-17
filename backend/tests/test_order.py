@@ -34,7 +34,10 @@ class Order(TestCase):
     def test_drill(self):
         profile={'children':[dict(name='Alex',school='Bethel High School'),dict(name='Jo',school='Johnson Elementary')]}
         events=[event('BHS morning bus drill'),event('Johnson morning bus drill'),event('Johnson School: Bus evacuation drill')]
-        lines=school_lines(events,[event(HIGH_DRILL),event(JOHNSON_DRILL)],DAY,profile)
+        attire=event('Johnson School: Wear closed-toe shoes and comfortable pants for the drill')
+        lines=school_lines(events,[event(HIGH_DRILL),event(JOHNSON_DRILL),attire],DAY,profile)
+        self.assertEqual(len(school_lines([], [attire],DAY,profile)),1)
+        self.assertEqual(len(school_lines([events[0]], [attire],DAY,profile)),2)
         self.assertEqual(len(lines),1)
         self.assertIn('Alex and Jo',lines[0])
         self.assertIn('weather',lines[0])
