@@ -29,6 +29,28 @@ def level(row, profile):
     return 3
 
 
+def child_order(row, line, profile):
+    """Use the private profile order. Unassigned school notices follow individual ones."""
+    children = profile.get('children', [])
+    names = row.get('children') or []
+    text = row.get('title', '') + ' ' + line
+    for i, child in enumerate(children):
+        name = child.get('name')
+        if name and (name in names or re.search(r'\b'+re.escape(name)+r'\b', text, re.I)):
+            return i
+    grades = re.findall(r'\bgrades?\s+(\d{1,2})\b|\b(\d{1,2})(?:st|nd|rd|th)[ -]grade\b', text, re.I)
+    targets = {a or b for a,b in grades}
+    for i, child in enumerate(children):
+        if str(child.get('grade')) in targets:
+            return i
+    context = ' '.join([text, row.get('school') or '', *row.get('sources',[])])
+    for alias, campus in [('JES','Johnson'),('RES','Rockwell'),('BES','Berry')]:
+        if re.search(r'\b(?:'+alias+'|'+campus+r')\b',context,re.I):
+            return next((i for i,c in enumerate(children)
+                         if campus.casefold() in c.get('school','').casefold()),len(children))
+    return len(children)
+
+
 def horizon(day, closed):
     remaining = 3
     for offset in range(1,WINDOW):
@@ -71,6 +93,11 @@ def school_lines(events, mail, day, profile):
             if group == 3 and not (is_mail or row.get('schoolTask') or re.search(
                     r'\b(schools?|district|BPS)\b',title+' '+' '.join(row.get('sources',[])),re.I)):
                 continue
+            if group == 3:
+                index = child_order(row,'',profile)
+                children = profile.get('children',[])
+                if index < len(children):
+                    group = level({'title':children[index].get('school','')},profile)
             if CLOSED.search(title) and not row.get('cancelled'):
                 closures.add(when)
             if not row.get('continuation') or CLOSED.search(title):
@@ -78,6 +105,7 @@ def school_lines(events, mail, day, profile):
 
     last = horizon(day,closures)
     selected = {}
+    positions = {}
     drills = {}
     wrestling = []
     johnson_bus = any(
@@ -121,6 +149,7 @@ def school_lines(events, mail, day, profile):
         urgent = due or CLOSED.search(title) or row.get('cancelled') or re.search(
             r'\b(drill|early dismissal|delay|delayed|no late bus|cancel+ed)\b',title,re.I)
         rank = 0 if urgent else 1 if timed else 2
+        positions[identity] = min(positions.get(identity,len(profile.get("children",[]))), child_order(row,line,profile))
         previous = selected.get(identity)
         if previous and previous[2] and timed and previous[2]!=timed:
             line = natural(title)+'. Check the calendar for conflicting times.'
@@ -136,6 +165,7 @@ def school_lines(events, mail, day, profile):
         line = ' and '.join(labels)+', bus drill today. If riding, wear comfortable pants and closed-toe, flat, non-slip shoes.'
         if any('weather' in r['title'].lower() for r in drills.get(0,[])):
             line += ' The high school drill depends on weather.'
+        positions['drill'] = child_order(drills[min(drills)][0],line,profile)
         selected['drill'] = (0,line,None)
     if wrestling:
         times = sorted(set(clock(r) for r in wrestling))
@@ -144,12 +174,13 @@ def school_lines(events, mail, day, profile):
             line = f'BHS wrestling lists {labels}. Confirm the start time.'
         else:
             line = say_event(max(wrestling,key=lambda r:len(r['title'])),profile)
+        positions['wrestling'] = child_order(wrestling[0],line,profile)
         selected['wrestling'] = (1,line,times[0])
 
     def order(key):
         group,when = key[:2] if isinstance(key,tuple) else (min(drills) if key=='drill' else 0,day)
         rank,_,start = selected[key]
-        return group,when,rank,start.timestamp() if start else 0
+        return group,positions[key],when,rank,start.timestamp() if start else 0
 
     # Reserve space for deadlines and safety items before routine activities.
     budget = 115 - sum(len(line.split()) for rank,line,_ in selected.values() if rank==0)

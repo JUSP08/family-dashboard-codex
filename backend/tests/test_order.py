@@ -55,3 +55,19 @@ class Order(TestCase):
         lines=school_lines(events,[event('JES permission slip due',22)],DAY,{})
         self.assertIn('permission slip',lines[-1])
         self.assertLessEqual(len(' '.join(lines).split()),115)
+
+    def test_group_by_child_before_due_date(self):
+        profile = {'children': [
+            dict(name='Sam', school='Bethel High School', grade=11),
+            dict(name='Alex', school='Bethel Middle School', grade=8),
+            dict(name='Pat', school='Bethel Middle School', grade=7),
+            dict(name='Jo', school='Johnson Elementary', grade=5),
+            dict(name='Lee', school='Rockwell Elementary', grade=2),
+        ]}
+        events = [event('RES field trip'),event('BMS quiz',children=['Pat']),
+                  event('BMS 8th grade worksheet due',21),event('BHS practice'),
+                  event('JES permission slip due',22),event('BMS exam',18,children=['Alex'])]
+        lines = school_lines(events,[event('Alex, homework due today')],DAY,profile)
+        expected = ['practice','homework','exam','worksheet','quiz','permission slip','field trip']
+        for word,line in zip(expected,lines,strict=True):
+            self.assertIn(word,line)
