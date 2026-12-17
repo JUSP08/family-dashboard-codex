@@ -33,6 +33,30 @@ class SchoolEmailTests(unittest.TestCase):
         self.assertEqual(client.uid.call_args.args[2],'(X-GM-MSGID BODY.PEEK[]<0.200000>)')
         self.assertEqual(len(messages),1)
         client.store.assert_not_called()
+    def test_school_platform_notices_and_private_subjects(self):
+        (s.HOME/'credentials.json').write_text(json.dumps({'username':'test','app_password':'fake'}))
+        client=MagicMock()
+        client.__enter__.return_value=client
+        client.select.return_value=('OK',[])
+        accepted=['parentsquare.com','powerschool.com','rackspace.powerschool.com']
+        cases=[(domain,'Assembly') for domain in accepted + ['fakepowerschool.com','parentsquare.com.invalid']]
+        cases.extend(('rackspace.powerschool.com',subject) for subject in [
+            'PowerSchool Password Reset Request','Form Response Confirmation for Student',
+            'Grade report','Grades and Attendance','Parent account information has changed'])
+        def uid(command,*args):
+            if command=='search':
+                for domain in accepted:
+                    self.assertIn('from:'+domain,args[-1])
+                return 'OK',[b' '.join(str(i).encode() for i in range(len(cases)))]
+            domain,subject=cases[int(args[0])]
+            mail=(f'From: notice@{domain}\r\nSubject: {subject}\r\n'
+                  'Date: Mon, 09 Nov 2026 12:00:00 -0500\r\n\r\nAssembly November 12 at noon.')
+            return 'OK',[(b'1 (X-GM-MSGID '+args[0]+b')',mail.encode())]
+        client.uid.side_effect=uid
+        with patch.object(s.imaplib,'IMAP4_SSL',return_value=client):
+            messages,_=s.read_mail()
+        self.assertEqual([m['source'] for m in messages],accepted)
+
     def test_links_and_addresses_removed(self):
         self.assertEqual(s.clean_text('Visit https://private/link?token=secret or person@example.com'),'Visit [link] or [email]')
         self.assertEqual(s.clean_text('We&#x27;re IN!'),"We're IN!")

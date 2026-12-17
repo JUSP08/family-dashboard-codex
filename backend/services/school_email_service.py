@@ -17,7 +17,12 @@ from zoneinfo import ZoneInfo
 LOCAL = ZoneInfo('America/New_York')
 PRIVATE = re.compile(r'attendance report|grade report|report card|disciplin|medical|diagnos|student.{0,25}distress|hallway closure|\bIEP\b|\b504\b', re.I)
 HOME = Path.home() / '.config/family-dashboard-school-email'
-DOMAINS = {'parentsquare.com', 'bethel.k12.ct.us', 'sportsyou.com'}
+DOMAINS = ('parentsquare.com', 'bethel.k12.ct.us', 'sportsyou.com',
+           'powerschool.com', 'rackspace.powerschool.com')
+PRIVATE_SUBJECT = re.compile(
+    r'password|verification code|security code|account (?:information|access|change|created)|'
+    r'form response confirmation|grades? and attendance|progress report|student balance', re.I)
+
 _started = False
 
 
@@ -35,7 +40,9 @@ def read_mail():
         client.login(credentials['username'], credentials['app_password'])
         if client.select('"[Gmail]/All Mail"', readonly=True)[0] != 'OK':
             raise RuntimeError('Gmail All Mail unavailable')
-        status, data = client.uid('search', None, 'X-GM-RAW', '"newer_than:14d {from:parentsquare.com from:bethel.k12.ct.us from:sportsyou.com} -in:spam -in:trash"')
+        senders = ' '.join('from:' + domain for domain in DOMAINS)
+        query = '"newer_than:14d {' + senders + '} -in:spam -in:trash"'
+        status, data = client.uid('search', None, 'X-GM-RAW', query)
         if status != 'OK': raise RuntimeError('Search unavailable')
         ids = data[0].split()
         for uid in ids:
@@ -48,7 +55,7 @@ def read_mail():
                 msg = email.message_from_bytes(part[1], policy=policy.default)
                 domain = parseaddr(str(msg.get('From', '')))[1].rsplit('@', 1)[-1].lower()
                 subject = str(msg.get('Subject', ''))
-                if domain not in DOMAINS or PRIVATE.search(subject): continue
+                if domain not in DOMAINS or PRIVATE.search(subject) or PRIVATE_SUBJECT.search(subject): continue
                 body = msg.get_body(preferencelist=('plain','html'))
                 review_required=body is None or len(part[1])>=200000
                 content=body.get_content() if body else '[Email body unavailable; review source email.]'
