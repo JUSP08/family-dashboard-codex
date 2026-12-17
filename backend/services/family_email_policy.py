@@ -68,7 +68,12 @@ def validate_metadata(item,source,today):
             rules=p.get('review_preferences',{})
             homework=rules.get('homework_in_briefing') and item['kind']=='reminder' and re.search(r'homework|workbook|assignment',body)
             football=child==settings.get('football_child') and rules.get(settings.get('football_key')) and 'football' in body and re.search(r'banquet|equipment|locker|clean.?out|return',body) and not re.search(r'practice|lifting|workout',title)
-            assert homework or football or any(re.search(r'\b'+re.escape(a)+r'\w*',body) for a in activities if a!='play') or (child==settings.get('play_child') and 'johnson' in body and 'play' in body)
+            # Published school-wide midterms are not extracurricular enrollment.
+            midterms = (item.get('kind')=='event' and 'midterm exams' in title
+                        and known[child].get('school')=='Bethel High School'
+                        and re.search(r'\b(?:bhs|bethel high school)\b',source['subject'],re.I)
+                        and re.search(r'\bmidterm exams\b',item.get('evidence',''),re.I))
+            assert homework or midterms or football or any(re.search(r'\b'+re.escape(a)+r'\w*',body) for a in activities if a!='play') or (child==settings.get('play_child') and 'johnson' in body and 'play' in body)
     assert not (settings.get('play_child') in children and ('bms musical' in body or 'high school musical' in body))
     ongoing=item.get('ongoing') is True
     assert not ongoing or (category=='general_interest' and item['kind']=='reminder')

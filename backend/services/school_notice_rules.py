@@ -44,7 +44,7 @@ def workbook(message, profile, today):
         campus=child.get('school','').split()
         if not campus or not re.search(r'\b'+re.escape(campus[0])+r'\b',message['subject']+' '+section,re.I):
             continue
-        match=re.search(r'math(?:</u>)?[: *]+workbook[ *]+pages\s+(\d{1,3})\s*(?:\+|and|&|–|-)\s*(\d{1,3})'
+        match=re.search(r'math(?:</u>)?[:\s*]+workbook[\s*]+pages\s+(\d{1,3})\s*(?:\+|and|&|–|-)\s*(\d{1,3})'
                         r'[^\n]{0,95}?return it to school by\s*\**(Monday|Tuesday|Wednesday|Thursday|Friday)\s+(\d{1,2})/(\d{1,2})\b',section,re.I)
         if not match or re.search(r'\b(optional|cancel+ed|postponed|no homework|instead)\b',section,re.I):
             continue

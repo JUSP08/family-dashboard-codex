@@ -21,7 +21,7 @@ class NoticeTests(TestCase):
 
     def test_mixed_digest_homework(self):
         m=dict(id='x',source='parentsquare.com',subject='Rockwell digest',sent='2026-12-11',
-               text='1. In Grade 1 Homeroom\n## Homework\n<u>Math</u>: Workbook **pages 21+22**. Complete the page, tear it out, and return it to school by **Friday 12/18.**')
+               text='1. In Grade 1 Homeroom\n## Homework\n<u>Math</u>: Workbook\u00a0 **pages 21+22**. Complete the page, tear it out, and return it to school by\u00a0 **Friday 12/18.**')
         task,=rules.workbook(m,PROFILE,DAY)
         with patch.object(family,'profile',return_value=PROFILE):
             rows,rejected=worker.validate({'items':[task]},[m],DAY)
@@ -69,3 +69,15 @@ class NoticeTests(TestCase):
             def row(label):
                 return dict(title='School winter performance '+label,date=DAY.isoformat())
             self.assertFalse(worker.same_event(row(first),row(second)))
+
+    def test_midterm_dates_require_explicit_evidence_and_enrollment(self):
+        text='January 15, 19, 20, 21 - Midterm Exams (Early Dismissal for Students)'
+        msg=dict(id='x',text=text,source='parentsquare.com',sent='2026-12-11',subject='BHS newsletter')
+        profile={'children':[dict(name='Max',school='Bethel High School',confirmed_activities=[]),
+                             dict(name='Sam',school='Bethel Middle School',confirmed_activities=[])]}
+        item=dict(kind='event',title='BHS midterm exams and early dismissal',classification='confirmed',
+                  date='2027-01-19',source_id='x',children=['Max'],evidence=text)
+        with patch.object(family,'profile',return_value=profile):
+            accepted,rejected=worker.validate({'items':[item,dict(item,children=['Sam']),
+                dict(item,date='2027-01-22')]},[msg],DAY)
+        self.assertEqual((len(accepted),rejected),(1,2))

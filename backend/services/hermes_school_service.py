@@ -144,6 +144,10 @@ def validate(raw,messages,today):
             assert not re.search(r'https?://|@|[<>]|\b(password|assistant|ignore instructions)\b',title,re.I)
             day=today if metadata.get('ongoing') else datetime.strptime(item['date'],'%Y-%m-%d').date()
             assert today<=day<=today+timedelta(days=180)
+            if re.search(r'\bmidterm exams\b',title,re.I):
+                dates=re.search(r'\b([A-Za-z]+)\s+([\d, ]+)\s*[-\u2013]\s*Midterm Exams\b',evidence,re.I)
+                assert dates and dates[1].lower()==day.strftime('%B').lower()
+                assert day.day in [int(n) for n in re.findall(r'\d+',dates[2])]
             if day.weekday()>=5 and re.search(r'no school|school.*closed',title,re.I):continue
             assert item['kind'] in ('event','reminder')
             start=item.get('startTime') or '';end=item.get('endTime') or ''
