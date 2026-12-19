@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 
@@ -66,6 +67,61 @@ def _allowlist() -> set[str]:
         for item in settings.ha_entity_allowlist.split(",")
         if item.strip()
     }
+
+
+def _room(item, fahrenheit):
+    attrs = item.get("attributes") or {}
+    entity = item["entity_id"]
+
+    def number(key):
+        value = attrs.get(key)
+        return value if type(value) in (int, float) and math.isfinite(value) else None
+
+    low, high = number("min_temp"), number("max_temp")
+    current, target = number("current_temperature"), number("temperature")
+    mode = item.get("state")
+    editable = (fahrenheit and mode == "heat" and current is not None and target is not None
+                and low is not None and high is not None and low <= target <= high
+                and attrs.get("target_temp_step") in (None, 1, 0.5))
+    return dict(id=entity, name=attrs.get("friendly_name") or entity,
+                current=current, target=target, min=low, max=high, editable=editable,
+                mode=mode, action=attrs.get("hvac_action"), unit="°F" if fahrenheit else "°C",
+                reported=item.get("last_reported") or item.get("last_updated"))
+
+
+def _fahrenheit():
+    unit = _request("GET", "/api/config").get("unit_system", {}).get("temperature")
+    if unit not in ("°F", "°C"):
+        raise HomeAssistantError("Unknown temperature unit")
+    return unit == "°F"
+
+
+def get_thermostats():
+    fahrenheit = _fahrenheit()
+    allowed = _allowlist()
+    rooms = [_room(item, fahrenheit) for item in _request("GET", "/api/states")
+             if item["entity_id"].startswith("climate.")
+             and (not allowed or item["entity_id"] in allowed)]
+    return sorted(rooms, key=lambda room: room["name"].casefold())
+
+
+def set_heat_target(entity, target, previous):
+    allowed = _allowlist()
+    if (not isinstance(entity, str) or not ENTITY_ID_RE.fullmatch(entity)
+            or not entity.startswith("climate.") or (allowed and entity not in allowed)):
+        raise ValueError("Invalid thermostat.")
+    if type(target) is not int or type(previous) not in (int, float):
+        raise ValueError("Expected a whole-degree setpoint and previous temperature.")
+    fahrenheit = _fahrenheit()
+    state = _request("GET", f"/api/states/{entity}")
+    room = _room(state, fahrenheit)
+    if room["id"] != entity or not room["editable"] or room["target"] != previous:
+        raise ValueError("Thermostat changed or unavailable. Refresh and try again.")
+    if not room["min"] <= target <= room["max"]:
+        raise ValueError("Outside the thermostat's temperature range.")
+    if target != previous:
+        _request("POST", "/api/services/climate/set_temperature",
+                 {"entity_id": entity, "temperature": target})
 
 
 def get_smart_home_entities() -> dict[str, Any]:

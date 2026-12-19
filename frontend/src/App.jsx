@@ -61,6 +61,8 @@ import {
 } from "./dailyCoachActivities";
 import "./App.css";
 import SmartHomeView from "./SmartHomeView";
+import ClimateView from "./ClimateView";
+import { Thermometer } from "lucide-react";
 import { getDailyTheme } from "./dailyTheme";
 import ReadAloudControl from "./ReadAloudControl";
 import { shouldDisplaySchoolEvent } from "./schoolSportsFilter";
@@ -4427,6 +4429,7 @@ function FamilyDashboard() {
           )}
 
           {/* 6. SCHOOL MENU */}
+          {view === "climate" && <ClimateView />}
           {view === "schoolmenu" && (
             <SchoolMenuView
               theme={theme}
@@ -4462,6 +4465,7 @@ function FamilyDashboard() {
           <div className="nav-divider" aria-hidden="true" />
           <NavButton view={view} target="schoolmenu" icon={<BookOpen className="w-5 h-5" />} label="Lunch" setView={setView} color="bg-indigo-600" />
           <div className="nav-divider" aria-hidden="true" />
+          <NavButton view={view} target="climate" icon={<Thermometer className="w-5 h-5" />} label="Climate" setView={setView} color="bg-orange-600" />
           <NavButton view={view} target="suggestions" icon={<MessageSquare className="w-5 h-5" />} label="Suggest" setView={setView} color="bg-cyan-600" />
         </nav>
         </aside>

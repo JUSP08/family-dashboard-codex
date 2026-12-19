@@ -17,8 +17,10 @@ from services.home_assistant_service import (
     broadcast_google_message,
     get_smart_home_entities,
     run_smart_home_action,
+    get_thermostats,
+    set_heat_target,
 )
-from services.auth_service import is_admin, login_admin, logout_admin, require_admin
+from services.auth_service import is_admin, login_admin, logout_admin, require_admin, verify_admin_pin
 from services.calendar_service import fetch_calendar_events
 from services.notify_service import send_redemption_notification
 from services.qustodio_exact import QustodioController
@@ -297,6 +299,29 @@ def create_app() -> Flask:
             )
         status_code = 200 if result.get("success") else 503
         return jsonify(result), status_code
+
+    @app.get("/api/smart-home/thermostats")
+    def thermostats():
+        try:
+            return jsonify(rooms=get_thermostats()), 200, {"Cache-Control": "no-store"}
+        except HomeAssistantError:
+            return jsonify(error="Cannot reach Home Assistant."), 503
+
+    @app.post("/api/smart-home/thermostats")
+    def change_temperature():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not isinstance(data.get("pin"), str):
+            return jsonify(error="Admin PIN required."), 401
+        result, status = verify_admin_pin(data["pin"])
+        if status != 200:
+            return jsonify(result), status
+        try:
+            set_heat_target(data.get("id"), data.get("target"), data.get("previous"))
+            return jsonify(success=True)
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        except HomeAssistantError:
+            return jsonify(error="Could not verify the change. Check the thermostat."), 503
 
     @app.get("/api/smart-home/entities")
     def api_smart_home_entities():

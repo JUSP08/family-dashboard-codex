@@ -27,7 +27,7 @@ def _prune_attempts(client_key: str) -> deque[float]:
     return attempts
 
 
-def login_admin(pin: str) -> tuple[dict, int]:
+def verify_admin_pin(pin: str) -> tuple[dict, int]:
     if not settings.dashboard_admin_pin:
         return {
             "success": False,
@@ -42,11 +42,18 @@ def login_admin(pin: str) -> tuple[dict, int]:
             "error": "Too many attempts. Try again in a few minutes.",
         }, 429
 
-    if not hmac.compare_digest(str(pin), settings.dashboard_admin_pin):
+    if not pin.isascii() or not hmac.compare_digest(pin, settings.dashboard_admin_pin):
         attempts.append(time.monotonic())
         return {"success": False, "error": "Incorrect PIN"}, 401
 
     _attempts.pop(client_key, None)
+    return {"success": True}, 200
+
+
+def login_admin(pin: str) -> tuple[dict, int]:
+    result, status = verify_admin_pin(pin)
+    if status != 200:
+        return result, status
     session.clear()
     session["is_admin"] = True
     session.permanent = True
