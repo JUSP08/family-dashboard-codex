@@ -24,7 +24,7 @@ from services.auth_service import is_admin, login_admin, logout_admin, require_a
 from services.calendar_service import fetch_calendar_events
 from services.notify_service import send_redemption_notification
 from services.qustodio_exact import QustodioController
-from services.qustodio_service import grant_tablet_time, refresh_qustodio_token
+from services.qustodio_service import refresh_qustodio_token
 from services.queue_service import start_background_workers
 from services.redemption_service import RedemptionError, redeem
 from services.sparkle_service import (
@@ -207,40 +207,7 @@ def create_app() -> Flask:
     @app.post("/api/qustodio")
     @require_admin
     def api_qustodio():
-        if not request.is_json:
-            return jsonify({"success": False, "error": "Expected JSON body"}), 400
-
-        payload = request.get_json(silent=True)
-        if not isinstance(payload, dict):
-            return jsonify({"success": False, "error": "Invalid JSON payload"}), 400
-
-        uid = str(payload.get("uid", "")).strip()
-        name = str(payload.get("name", "")).strip()
-        child_id = str(payload.get("child_id", "")).strip() or None
-
-        try:
-            minutes = int(payload.get("minutes", 0))
-        except (TypeError, ValueError):
-            minutes = 0
-
-        if not uid or not name or minutes <= 0:
-            return (
-                jsonify(
-                    {
-                        "success": False,
-                        "error": "uid, name, and positive minutes are required",
-                    }
-                ),
-                400,
-            )
-
-        result = grant_tablet_time(
-            uid=uid,
-            name=name,
-            minutes=minutes,
-            child_id=child_id,
-        )
-        return jsonify(result)
+        return jsonify({"success": False, "error": "Redeem earned minutes from the wallet."}), 403
 
     @app.get("/api/qustodio/token")
     @require_admin

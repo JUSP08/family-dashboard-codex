@@ -7,7 +7,7 @@ from contextlib import redirect_stdout, redirect_stderr
 from datetime import timedelta, timezone
 
 from db import get_connection, log_event, utc_now_iso
-from services.qustodio_exact import QustodioController
+from services.qustodio_exact import QustodioController, screen_free_sunday
 
 TOKEN_REFRESH_INTERVAL_DAYS = 30
 MAX_QUEUE_RETRIES = 5
@@ -303,6 +303,8 @@ def grant_tablet_time(
 
 
 def retry_qustodio_queue_once() -> None:
+    if screen_free_sunday():
+        return
     now = datetime.datetime.now(timezone.utc).isoformat()
 
     with get_connection() as conn:

@@ -24,7 +24,7 @@ await flush();
 assert.deepEqual(state.items,["Dec"]);assert.deepEqual(state.failed,["2027-01"]);
 render(new Date(2027,0,1),async k=>[k]);await flush();
 assert.deepEqual(state.items,["2026-12","2027-01"]);assert.deepEqual(state.failed,[]);
-render(new Date(),async()=>["old"]);render(new Date(),async()=>["new"]);await flush();
+render(new Date(2026,11,16),async()=>["old"]);render(new Date(2026,11,16),async()=>["new"]);await flush();
 assert.deepEqual(state.items,["new"]);cleanup();
 for(const fake of [{ok:false,status:503},{ok:true,json:async()=>({})},{ok:true,json:async()=>{throw Error()}}]){
  global.fetch=async()=>fake;await assert.rejects(loadMenuMonth("2026-12","2607"));

@@ -5,7 +5,7 @@ from decimal import Decimal, InvalidOperation
 
 from db import get_connection, log_event, utc_now_iso
 from services.notify_service import send_redemption_notification
-from services.qustodio_exact import QustodioController
+from services.qustodio_exact import QustodioController, screen_free_sunday
 from services.qustodio_service import grant_tablet_time
 
 
@@ -86,6 +86,19 @@ def redeem(
         if not child_id or not resolved_name:
             raise RedemptionError("A valid child is required")
 
+        if reward_type == "time":
+            if screen_free_sunday():
+                raise RedemptionError("No screen time on Sundays. Your minutes are saved.", 409)
+            if target.lower() not in {"tablet", "ipad", "pc"}:
+                raise RedemptionError("Choose Tablet or PC.")
+            if not child or not child.get("name"):
+                raise RedemptionError("Unknown child.", 409)
+            qustodio_uid = str(child.get("qustodioUid") or "").strip()
+            if not qustodio_uid:
+                qustodio_uid = QustodioController().kids.get(resolved_name.lower(), "")
+            if not qustodio_uid:
+                raise RedemptionError("No linked Qustodio profile. Your minutes are saved.", 409)
+
         child_wallet = wallet.get(child_id, {})
         try:
             current_balance = Decimal(str(child_wallet.get(reward_type, 0)))
@@ -149,29 +162,19 @@ def redeem(
     )
 
     qustodio_status = "not_applicable"
-    normalized_target = target.lower()
-    if reward_type == "time" and (
-        "tablet" in normalized_target or "ipad" in normalized_target
-    ):
-        controller = QustodioController()
-        qustodio_uid = str((child or {}).get("qustodioUid") or "").strip()
-        qustodio_uid = qustodio_uid or controller.kids.get(resolved_name.lower(), "")
-        if qustodio_uid:
-            qustodio = grant_tablet_time(
-                uid=qustodio_uid,
-                name=resolved_name.lower(),
-                minutes=int(decimal_amount),
-                child_id=child_id,
-                redemption_id=redemption_id,
-            )
-            qustodio_status = qustodio.get("status", "unknown")
-        else:
-            qustodio_status = "missing_profile"
+    if reward_type == "time":
+        # Extra time is shared across the linked profile, including PC and tablet.
+        qustodio = grant_tablet_time(
+            uid=qustodio_uid,
+            name=resolved_name.lower(),
+            minutes=int(decimal_amount),
+            child_id=child_id,
+            redemption_id=redemption_id,
+        )
+        qustodio_status = qustodio.get("status", "unknown")
 
     notification_status = notification.get("status", "unknown")
-    final_status = (
-        "attention_required" if qustodio_status == "missing_profile" else "accepted"
-    )
+    final_status = "accepted"
     with get_connection() as conn:
         conn.execute(
             """

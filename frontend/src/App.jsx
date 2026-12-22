@@ -1422,17 +1422,7 @@ const GigsView = ({ theme, gigTemplates, gigs, setGigs, childrenData = [], walle
     const gig = gigs.find(g => g.id === gigId);
     if (!readyForReview(gig, selectedChildId)) return;
 
-    // 1. SUNDAY GUARD
-    const today = new Date();
-    const isSunday = today.getDay() === 0;
-    const screenTimeTypes = ['tv', 'tablet', 'pc', 'xbox'];
-
-    if (isSunday && screenTimeTypes.includes(gig.compensationType)) {
-      alert("🚫 Screen time cannot be redeemed on Sundays.");
-      return;
-    }
-
-    // 2. UPDATE WALLET STATE
+    // Earn any day. The server checks the local day when minutes are spent.
     if (gig.claimedBy) {
       setWallet(prev => {
         const current = prev[gig.claimedBy] || { money: 0, time: 0 };
@@ -1448,7 +1438,7 @@ const GigsView = ({ theme, gigTemplates, gigs, setGigs, childrenData = [], walle
       });
     }
 
-    // 3. UPDATE GIG STATE
+    // Update gig state
     setGigs(prev => prev.map(g => g.id === gigId ? { ...g, completed: true, finishedDay: getLocalDateKey(), finishedAt: Date.now() } : g));
 
     // 4. SEND TO API
@@ -3673,6 +3663,9 @@ const BalancesView = ({ theme, childrenData, wallet, setWallet, dailyRewards = {
                 </div>
               </div>
 
+              {redeemType === "time" && (
+                <p className="text-sm text-slate-300">Minutes apply across your linked devices. On Sundays, earned minutes stay in your wallet.</p>
+              )}
               {redeemError && <p className="text-sm text-rose-300" role="alert">{redeemError}</p>}
               <button type="submit" disabled={redeemSubmitting} className="w-full py-4 mt-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold rounded-2xl shadow-xl shadow-blue-900/20 transition-all flex items-center justify-center gap-2">
                 <span>

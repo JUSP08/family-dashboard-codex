@@ -1,4 +1,5 @@
 import datetime
+from zoneinfo import ZoneInfo
 import json
 from urllib.parse import urlparse
 
@@ -7,6 +8,14 @@ from dotenv import dotenv_values, set_key
 from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
 
 from config import BACKEND_ROOT, settings
+
+
+def screen_clock():
+    return datetime.datetime.now(ZoneInfo(settings.dashboard_timezone))
+
+
+def screen_free_sunday(now=None):
+    return (now or screen_clock()).weekday() == 6
 
 
 class QustodioController:
@@ -175,7 +184,10 @@ class QustodioController:
             print("Could not fetch current usage, but continuing with time addition.")
 
         added_duration = int(minutes * 60)
-        now_local = datetime.datetime.now().strftime("%Y%m%dT%H%M%S")
+        local_time = screen_clock()
+        if screen_free_sunday(local_time):
+            return False
+        now_local = local_time.strftime("%Y%m%dT%H%M%S")
 
         payload = {
             "account_uid": self.account_uid,

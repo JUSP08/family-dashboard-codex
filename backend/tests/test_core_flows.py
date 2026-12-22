@@ -19,7 +19,7 @@ os.environ["DASHBOARD_SECRET_KEY"] = "test-secret-key-that-is-long-enough"
 
 from app import create_app  # noqa: E402
 from db import get_connection, init_db  # noqa: E402
-from services.redemption_service import redeem  # noqa: E402
+from services.redemption_service import RedemptionError, redeem  # noqa: E402
 from services.reward_service import process_daily_rewards  # noqa: E402
 from services.qustodio_service import enqueue_qustodio_request  # noqa: E402
 from services.sparkle_service import (  # noqa: E402
@@ -149,9 +149,47 @@ class CoreFlowTests(unittest.TestCase):
         self.assertEqual(get_full_state()["wallet"]["c1"]["time"], 75)
         notify.assert_called_once()
 
+    @patch("services.qustodio_exact.screen_clock")
+    @patch("services.redemption_service.send_redemption_notification")
+    @patch("services.redemption_service.grant_tablet_time")
+    def test_screen_time_policy(self, grant, notify, clock):
+        from services.qustodio_service import retry_qustodio_queue_once
+        zone = ZoneInfo("America/New_York")
+        clock.return_value = datetime(2026, 12, 20, 0, 0, tzinfo=zone)
+        save_full_state({"childrenData": [{"id": "c1", "name": "Kid", "qustodioUid": "profile"}],
+                         "wallet": {"c1": {"time": 30, "money": 2}}}, expected_revision=0)
+        for target in ("Tablet", "PC"):
+            with self.assertRaisesRegex(RedemptionError, "Sundays"):
+                redeem(target, "c1", "Kid", "time", target, 10)
+        with patch("services.qustodio_service.get_connection") as connect:
+            retry_qustodio_queue_once()
+            connect.assert_not_called()
+        grant.assert_not_called()
+        notify.assert_not_called()
+        self.assertEqual(get_full_state()["wallet"]["c1"]["time"], 30)
+        notify.return_value = {"status": "sent"}
+        redeem("cash", "c1", "Kid", "money", "Cash", 1)
+        clock.return_value = datetime(2026, 12, 21, 0, 0, tzinfo=zone)
+        grant.return_value = {"status": "sent"}
+        redeem("PC", "c1", "Kid", "time", "PC", 10)
+        grant.assert_called_once_with(uid="profile", name="kid", minutes=10,
+                                      child_id="c1", redemption_id="PC")
+        self.assertEqual(get_full_state()["wallet"]["c1"], {"time": 20, "money": 1})
+
+    @patch("services.redemption_service.screen_free_sunday", return_value=False)
+    @patch("services.redemption_service.QustodioController")
+    def test_missing_mapping_preserves_minutes(self, controller, sunday):
+        controller.return_value.kids = {}
+        save_full_state({"childrenData": [{"id": "c1", "name": "Kid"}],
+                         "wallet": {"c1": {"time": 30}}}, expected_revision=0)
+        with self.assertRaisesRegex(RedemptionError, "No linked"):
+            redeem("missing", "c1", "Kid", "time", "Tablet", 10)
+        self.assertEqual(get_full_state()["wallet"]["c1"]["time"], 30)
+
+    @patch("services.redemption_service.screen_free_sunday", return_value=False)
     @patch("services.redemption_service.grant_tablet_time")
     @patch("services.redemption_service.send_redemption_notification")
-    def test_redemption_is_idempotent(self, notify, grant):
+    def test_redemption_is_idempotent(self, notify, grant, sunday):
         notify.return_value = {"success": True, "status": "sent"}
         grant.return_value = {"success": True, "status": "sent"}
         save_full_state(
